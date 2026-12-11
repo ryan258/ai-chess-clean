@@ -1,0 +1,584 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>AI Chess Clean</title>
+<style>
+  :root {
+    --bg: #14120f; --panel: #1f1c17; --line: #3a342b; --ink: #f2ebdd; --muted: #a89f8e;
+    --light: #e9d8b4; --dark: #a7774f; --accent: #e8b04a; --bad: #f08a7a;
+    --w-bubble: #f3ead7; --w-ink: #1d1912; --b-bubble: #27313d; --b-ink: #e6eef7; --b-edge: #8fb3d9;
+    --hi: rgba(232, 176, 74, .55);
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.45 ui-sans-serif, system-ui, -apple-system, sans-serif; }
+  header { padding: 16px 24px 4px; display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+  h1 { margin: 0; font: 700 22px/1 ui-serif, Georgia, serif; }
+  header p { margin: 0; color: var(--muted); }
+  main { display: grid; grid-template-columns: minmax(280px, 440px) minmax(340px, 1fr); gap: 24px; padding: 12px 24px 32px; align-items: start; }
+  @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
+
+  /* Board: fixed 8x8 grid of equal squares, whatever the pieces. */
+  #turn { font-weight: 600; min-height: 1.5em; margin: 0 0 8px; }
+  #turn.mode-sample::before { content: "SAMPLE REPLAY · NOT LIVE — "; color: var(--accent); }
+  #board { display: grid; grid-template-columns: repeat(8, 1fr); grid-template-rows: repeat(8, 1fr); aspect-ratio: 1; width: 100%; border: 3px solid var(--line); border-radius: 4px; overflow: hidden; }
+  .sq { min-width: 0; min-height: 0; display: grid; place-items: center; position: relative; user-select: none; font-size: clamp(18px, 4.2vw, 40px); line-height: 1; }
+  .sq.l { background: var(--light); } .sq.d { background: var(--dark); }
+  .sq.hi::after { content: ""; position: absolute; inset: 0; background: var(--hi); mix-blend-mode: multiply; }
+  .pw { color: #fff; text-shadow: 0 0 2px #000, 0 1px 2px #000; position: relative; z-index: 1; }
+  .pb { color: #1a1a1a; text-shadow: 0 0 2px #fff8; position: relative; z-index: 1; }
+  .rank, .file { position: absolute; font-size: 10px; color: #0009; }
+  .rank { left: 3px; top: 2px; } .file { right: 3px; bottom: 1px; }
+
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  #controls { margin-top: 12px; }
+  button { font: inherit; font-weight: 600; padding: 8px 14px; border-radius: 4px; border: 1px solid var(--line); background: #2b2720; color: var(--ink); cursor: pointer; }
+  button.primary { background: var(--accent); color: #1a1408; border-color: var(--accent); }
+  button:disabled { opacity: .4; cursor: not-allowed; }
+  button[aria-pressed="true"] { background: #3d3220; border-color: var(--accent); color: var(--accent); }
+  :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .note { color: var(--muted); font-size: 13px; margin: 8px 0 0; }
+  .err { color: var(--bad); }
+
+  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; margin-bottom: 14px; }
+  h2 { margin: 0; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+
+  /* Match setup: closed accordion; the summary line is the preflight. */
+  #setup > summary { list-style: none; cursor: pointer; padding: 12px 16px; display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
+  #setup > summary::-webkit-details-marker { display: none; }
+  #setup > summary::before { content: "▸"; color: var(--muted); transition: transform .15s; }
+  #setup[open] > summary::before { transform: rotate(90deg); }
+  #setup-summary { color: var(--ink); font-size: 14px; }
+  .setup-body { padding: 0 16px 14px; border-top: 1px solid var(--line); }
+  .combo { position: relative; }
+  .combo-list { position: absolute; z-index: 10; left: 0; right: 0; top: calc(100% + 2px); max-height: 280px; overflow-y: auto; margin: 0; padding: 4px 0; list-style: none; background: var(--panel); border: 1px solid var(--accent); border-radius: 4px; box-shadow: 0 8px 24px #000a; }
+  .combo-list li { display: flex; justify-content: space-between; gap: 10px; padding: 6px 10px; cursor: pointer; font-size: 14px; }
+  .combo-list li[aria-selected="true"] { background: #3a342b; }
+  .combo-list .price { color: var(--muted); font-size: 12px; white-space: nowrap; }
+  .combo-list .none { color: var(--muted); font-style: italic; cursor: default; }
+  label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 3px; }
+  input, select { width: 100%; padding: 8px 10px; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 4px; font: inherit; }
+  dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 12px 0 0; font-size: 14px; }
+  dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; }
+
+  /* The banter feed is the main stage. */
+  #feed-card { padding: 14px 16px; }
+  #transcript { list-style: none; margin: 12px 0 0; padding: 0; max-height: min(64vh, 720px); overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
+  .bubble { max-width: 86%; padding: 10px 14px 9px; border-radius: 14px; }
+  .bubble.White { align-self: flex-start; background: var(--w-bubble); color: var(--w-ink); border-bottom-left-radius: 3px; }
+  .bubble.Black { align-self: flex-end; background: var(--b-bubble); color: var(--b-ink); border: 1px solid var(--b-edge); border-bottom-right-radius: 3px; }
+  .bubble .who { font-size: 12px; font-weight: 700; opacity: .75; }
+  .bubble .san { font-family: ui-monospace, Menlo, monospace; margin-left: 6px; padding: 0 5px; border-radius: 3px; background: #0001; }
+  .bubble.Black .san { background: #fff1; }
+  .bubble .say { display: block; margin-top: 3px; font: 16px/1.4 ui-serif, Georgia, serif; }
+  .bubble.latest .say { font-size: 21px; }
+  .bubble .fact { display: block; margin-top: 6px; font-size: 12.5px; opacity: .78; }
+  .bubble .fact::before { content: "What happened: "; font-weight: 700; }
+  #transcript .status { align-self: center; text-align: center; color: var(--muted); font-size: 12.5px; font-style: italic; max-width: 90%; }
+  #transcript .typing { align-self: flex-start; color: var(--muted); font-style: italic; font-size: 14px; }
+  #transcript .typing.Black { align-self: flex-end; }
+  .empty { color: var(--muted); font-style: italic; text-align: center; padding: 28px 0; }
+
+  #result { padding: 14px 16px; }
+  #result-text { font: 700 20px/1.3 ui-serif, Georgia, serif; margin: 6px 0 0; }
+  fieldset { border: 0; padding: 0; margin: 10px 0 0; display: flex; gap: 14px; flex-wrap: wrap; }
+  legend { font-size: 13px; color: var(--muted); margin-bottom: 6px; }
+  fieldset label { display: inline-flex; gap: 6px; align-items: center; margin: 0; color: var(--ink); font-size: 15px; }
+  fieldset input { width: auto; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<header>
+  <h1>AI Chess Clean</h1>
+  <p>Two models trash-talk their way through a game of chess. Learn what each move did from the jokes.</p>
+</header>
+<main>
+  <div>
+    <p id="turn" role="status" aria-live="polite">Ready.</p>
+    <div id="board" role="img" aria-label="Chessboard"></div>
+    <div id="controls" class="row" aria-label="Match controls">
+      <button id="start" type="button" class="primary">Start live match</button>
+      <button id="sample" type="button">Sample replay</button>
+      <button id="pause" type="button" disabled>Pause</button>
+      <button id="resume" type="button" disabled>Resume</button>
+      <button id="stop" type="button" disabled>Stop</button>
+      <button id="new" type="button" hidden>New match</button>
+      <button id="spectate" type="button" aria-pressed="false" title="Read each line aloud (HeyGen voices in live matches, the browser voice in sample replay) and wait for it to finish before the next move">Spectator mode: off</button>
+      <button id="autoresume" type="button" aria-pressed="false" title="When a model sends invalid moves or the provider fails, try that turn again automatically instead of staying paused. Your own Pause is never undone. The request cap still applies.">Auto-resume: off</button>
+    </div>
+    <p id="used" class="note"></p>
+    <p id="setup-err" class="note err" role="alert"></p>
+  </div>
+
+  <div>
+    <details id="setup" class="card">
+      <summary><h2>Match setup</h2><span id="setup-summary">Pick two models</span></summary>
+      <div class="setup-body">
+        <p id="load-note" class="note" style="margin-top:12px">Click a model field to load OpenRouter's model list (once). No moves are requested.</p>
+        <label for="white">White model</label>
+        <div class="combo">
+          <input id="white" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="white-list" placeholder="Type to search, e.g. haiku" autocomplete="off" spellcheck="false">
+          <ul id="white-list" class="combo-list" role="listbox" aria-label="White model matches" hidden></ul>
+        </div>
+        <label for="black">Black model</label>
+        <div class="combo">
+          <input id="black" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="black-list" placeholder="Type to search, e.g. deepseek flash" autocomplete="off" spellcheck="false">
+          <ul id="black-list" class="combo-list" role="listbox" aria-label="Black model matches" hidden></ul>
+        </div>
+        <label for="start-pos">Start position</label>
+        <select id="start-pos"></select>
+        <label for="moves">Move limit (full moves, 1–50)</label>
+        <input id="moves" type="number" min="1" max="50" step="1" inputmode="numeric">
+        <label for="tone">Banter tone</label>
+        <select id="tone"></select>
+        <label for="voice-white">White voice (spectator mode)</label>
+        <select id="voice-white"></select>
+        <label for="voice-black">Black voice (spectator mode)</label>
+        <select id="voice-black"></select>
+        <dl aria-label="Before you start">
+          <dt>White</dt><dd id="pf-white">—</dd>
+          <dt>Black</dt><dd id="pf-black">—</dd>
+          <dt>Move limit</dt><dd id="pf-moves"></dd>
+          <dt>Max requests</dt><dd id="pf-requests"></dd>
+          <dt>Worst-case cost</dt><dd id="pf-cost">Click a model field to load prices.</dd>
+          <dt>Voices</dt><dd id="pf-voices"></dd>
+        </dl>
+      </div>
+    </details>
+
+    <section id="feed-card" class="card" aria-labelledby="tx-h">
+      <h2 id="tx-h">Trash talk</h2>
+      <ol id="transcript" aria-live="polite"></ol>
+    </section>
+
+    <section id="result" class="card" aria-labelledby="res-h" hidden>
+      <h2 id="res-h">Result</h2>
+      <p id="result-text"></p>
+      <fieldset>
+        <legend>Who won the banter? (Optional. It never changes the chess result.)</legend>
+        <label><input type="radio" name="vote" value="white"> White</label>
+        <label><input type="radio" name="vote" value="black"> Black</label>
+        <label><input type="radio" name="vote" value="tie"> Tie</label>
+        <label><input type="radio" name="vote" value="unjudged" checked> Unjudged</label>
+      </fieldset>
+      <p id="vote-note" class="note" aria-live="polite"></p>
+      <div class="row" style="margin-top:10px"><button id="copy" type="button">Copy transcript</button><span id="copy-note" class="note" style="margin:0" aria-live="polite"></span></div>
+    </section>
+  </div>
+</main>
+<script>
+const CFG = /*CONFIG*/null;
+const $ = id => document.getElementById(id);
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
+const GLYPH = { k: "♚", q: "♛", r: "♜", b: "♝", n: "♞", p: "♟" };
+const NAMES = { k: "king", q: "queen", r: "rook", b: "bishop", n: "knight", p: "pawn" };
+let catalog = {};            // id -> {prompt, completion}
+let game = null;             // live match view from the server
+let sample = null;           // {steps, i, status, transcript, result}
+let looping = false;
+
+// Spectator mode: live lines are voiced by HeyGen Voice Turbo (free) through the server; sample replay
+// and failures use the browser's own voice. One line plays at a time and the match waits for it to end,
+// so the two sides never talk over each other.
+const synth = window.speechSynthesis;
+let spectator = localStorage.getItem("spectator") === "1";
+let autoResume = localStorage.getItem("autoresume") === "1";
+const fullMoves = () => { const n = Number($("moves").value); return Number.isInteger(n) && n >= 1 && n <= CFG.max_full_moves ? n : null; };
+const movesOrDefault = () => fullMoves() || CFG.full_moves;
+let currentAudio = null, speechEpoch = 0;
+
+function fillVoices() {
+  ["white", "black"].forEach((side, i) => {
+    const sel = $("voice-" + side), saved = localStorage.getItem("hg-voice-" + side);
+    sel.replaceChildren(...CFG.voices.map(v => Object.assign(el("option"), { value: v, textContent: v[0].toUpperCase() + v.slice(1) })));
+    sel.value = CFG.voices.includes(saved) ? saved : CFG.voices[i];
+  });
+}
+
+function browserSpeak(text, side) {
+  if (!synth) return Promise.resolve();
+  return new Promise(done => {
+    const u = new SpeechSynthesisUtterance(text);
+    u.pitch = side === "White" ? 1.15 : 0.8;   // same system voice, pitched apart per side
+    u.rate = 1.05;
+    let finished = false;
+    const end = () => { if (!finished) { finished = true; done(); } };
+    u.onend = u.onerror = end;
+    setTimeout(end, 2500 + text.length * 110);  // ponytail: safety net for engines that never fire onend
+    synth.speak(u);
+  });
+}
+
+function playWav(blob) {
+  return new Promise(done => {
+    const a = new Audio(URL.createObjectURL(blob));
+    let finished = false;
+    const end = () => { if (!finished) { finished = true; if (currentAudio === a) currentAudio = null; URL.revokeObjectURL(a.src); done(); } };
+    a.onended = a.onerror = end; a.stop = () => { a.pause(); end(); };
+    a.onloadedmetadata = () => setTimeout(end, ((a.duration || 20) + 2) * 1000);
+    currentAudio = a;
+    a.play().catch(end);
+  });
+}
+
+async function speakLine(entry, index) {
+  if (!spectator || entry.kind !== "line") return;
+  const epoch = speechEpoch;
+  if (game && index != null) {
+    try {
+      const res = await fetch(`/api/match/${game.id}/speak/${index}`, { method: "POST", headers: { "X-Token": CFG.token } });
+      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || `HTTP ${res.status}`);
+      const blob = await res.blob();
+      if (epoch !== speechEpoch || !spectator) return;   // paused, stopped, or muted while fetching
+      return await playWav(blob);
+    } catch (e) {
+      if (epoch !== speechEpoch) return;
+      $("setup-err").textContent = `${e.message} Using the browser voice for this line.`;
+    }
+  }
+  return browserSpeak(entry.text, entry.color);
+}
+const stopSpeech = () => { speechEpoch++; if (synth) synth.cancel(); if (currentAudio) currentAudio.stop(); };
+function showVoicesPf() {
+  $("pf-voices").textContent = spectator
+    ? `${$("voice-white").value} vs ${$("voice-black").value} · HeyGen Voice Turbo (free), ≤${movesOrDefault() * 2} speech requests`
+    : "Off (turn on Spectator mode)";
+}
+function showSpectate() { $("spectate").setAttribute("aria-pressed", String(spectator)); $("spectate").textContent = `Spectator mode: ${spectator ? "on" : "off"}`; showVoicesPf(); }
+
+async function api(method, path, body) {
+  const res = await fetch(path, {
+    method, headers: { "Content-Type": "application/json", "X-Token": CFG.token },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) { const e = new Error(data.detail || `HTTP ${res.status}`); e.status = res.status; throw e; }
+  return data;
+}
+
+function renderBoard(fen, last) {
+  const board = $("board"), pieces = [];
+  board.replaceChildren();
+  fen.split(" ")[0].split("/").forEach((row, r) => {
+    let f = 0;
+    for (const ch of row) {
+      if (/\d/.test(ch)) { for (let k = 0; k < +ch; k++) addSq(r, f++, null); }
+      else addSq(r, f++, ch);
+    }
+  });
+  function addSq(r, f, ch) {
+    const name = "abcdefgh"[f] + (8 - r);
+    const sq = el("div", "sq " + ((r + f) % 2 ? "d" : "l") + (last && last.includes(name) ? " hi" : ""));
+    if (ch) {
+      const white = ch === ch.toUpperCase();
+      sq.append(el("span", white ? "pw" : "pb", GLYPH[ch.toLowerCase()] + "︎"));
+      pieces.push(`${white ? "White" : "Black"} ${NAMES[ch.toLowerCase()]} ${name}`);
+    }
+    if (f === 0) sq.append(el("span", "rank", 8 - r));
+    if (r === 7) sq.append(el("span", "file", "abcdefgh"[f]));
+    board.append(sq);
+  }
+  board.setAttribute("aria-label", "Chessboard: " + pieces.join(", "));
+}
+
+// Banter is untrusted model text: only ever set through textContent.
+function renderTranscript(entries, typing) {
+  const ol = $("transcript");
+  const lastLine = entries.map(e => e.kind).lastIndexOf("line");
+  const items = entries.map((e, i) => {
+    if (e.kind !== "line") return el("li", "status", e.text);
+    const li = el("li", `bubble ${e.color}${i === lastLine ? " latest" : ""}`);
+    const who = el("span", "who", `${e.color}${e.model ? " · " + e.model : ""}`);
+    who.append(el("span", "san", e.san));
+    li.append(who, el("span", "say", e.text));
+    if (e.fact) li.append(el("span", "fact", e.fact));
+    return li;
+  });
+  items.reverse();  // newest first: the action is always at the top, no scrolling
+  if (!items.length) items.push(el("li", "empty", "Start a live match or a sample replay. The trash talk lands here."));
+  if (typing) { const t = el("li", `typing ${typing.color}`, typing.text); t.setAttribute("aria-hidden", "true"); items.unshift(t); }
+  ol.replaceChildren(...items);
+  ol.scrollTop = 0;
+}
+
+function setControls(status, mode) {
+  const busy = status === "running" || status === "pausing" || status === "paused";
+  // One row of buttons: only the ones that apply right now are shown.
+  for (const id of ["pause", "resume", "stop"]) $(id).hidden = !busy;
+  for (const id of ["start", "sample"]) $(id).hidden = busy;
+  $("pause").disabled = status !== "running";
+  $("resume").disabled = status !== "paused";
+  $("stop").disabled = !busy;
+  $("start").disabled = !CFG.live;
+  $("setup").querySelectorAll("input, select, button").forEach(x => x.disabled = busy);
+  $("new").hidden = status !== "over";
+  $("turn").className = mode === "sample" ? "mode-sample" : "";
+}
+
+function showResult(text) {
+  $("result").hidden = !text;
+  $("result-text").textContent = text || "";
+}
+
+function render() {
+  if (sample) {
+    const s = sample, step = s.steps[s.i - 1], next = s.steps[s.i];
+    renderBoard(step ? step.fen : CFG.start_fen, step && step.last_move);
+    renderTranscript(s.transcript, s.status === "running" && next ? { color: next.color, text: `${next.color} is lining up a comeback…` } : null);
+    $("turn").textContent = s.status === "over" ? s.result : s.status === "paused" ? "Paused." : `${next ? next.color : ""} to move.`;
+    $("used").textContent = "Scripted. No provider requests.";
+    setControls(s.status, "sample");
+    showResult(s.status === "over" ? s.result : "");
+    return;
+  }
+  if (!game) { renderBoard(CFG.positions[$("start-pos").value].fen, null); renderTranscript([]); setControls("idle"); return; }
+  renderBoard(game.fen, game.last_move);
+  const model = game.turn === "White" ? game.white : game.black;
+  const typing = game.status === "running" ? { color: game.turn, text: `${model} is cooking up a comeback…` }
+    : game.status === "pausing" ? { color: game.turn, text: `Pausing after ${model}'s reply…` } : null;
+  renderTranscript(game.transcript, typing);
+  $("turn").textContent = {
+    running: `${game.turn} to move (${model}).`,
+    pausing: "Pausing… (finishing the reply already in flight)",
+    paused: autoResume && game.pause_reason && game.pause_reason !== "viewer"
+      ? `Auto-resuming: ${game.turn} (${model}) gets another try…` : `Paused. ${game.turn} (${model}) to move.`,
+    over: game.result,
+  }[game.status];
+  $("used").textContent = `Requests used: ${game.requests_used} of ${game.max_requests}`;
+  setControls(game.status, "live");
+  showResult(game.status === "over" ? game.result : "");
+}
+
+function preflight() {
+  const w = $("white").value.trim(), b = $("black").value.trim();
+  $("pf-white").textContent = w || "—";
+  $("pf-black").textContent = b || "—";
+  const n = movesOrDefault(), maxRequests = n * 4, perSide = maxRequests / 2;
+  $("pf-moves").textContent = fullMoves() ? `${n} full moves · ${CFG.positions[$("start-pos").value].label}` : `Enter 1 to ${CFG.max_full_moves}.`;
+  $("pf-requests").textContent = `${maxRequests} (one attempt + one retry per turn)`;
+  const cost = id => catalog[id] && perSide * (CFG.input_tokens * catalog[id].prompt + CFG.output_tokens * catalog[id].completion);
+  const cw = cost(w), cb = cost(b), loaded = Object.keys(catalog).length > 0;
+  const bad = loaded ? [w && cw === undefined && "White", b && cb === undefined && "Black"].filter(Boolean) : [];
+  const total = loaded && w && b && !bad.length ? cw + cb : null;
+  $("pf-cost").textContent = !loaded ? "Click a model field to load prices."
+    : bad.length ? `${bad.join(" and ")} model not in the list.`
+    : total == null ? "Pick both models."
+    : `$${total.toFixed(4)} (ceilings per request: ${CFG.input_tokens} input, ${CFG.output_tokens} output tokens)`;
+  const short = id => id.split("/").pop();
+  $("setup-summary").textContent = (w && b ? `${short(w)} vs ${short(b)}` : "Pick two models") +
+    ` · ${$("start-pos").value === "standard" ? "from the start" : "from mid-game"} · ${n} moves · ≤${maxRequests} requests` + (total != null ? ` · ≤$${total.toFixed(4)}` : "");
+}
+
+// Each loop drives exactly one match (or one sample) and exits as soon as that match is replaced,
+// so a fast Stop → Start or Pause → Resume never leaves two loops running or a stale reply on screen.
+let driving = null;   // id of the match a loop is driving
+let hold = false;     // the viewer pressed Pause or Stop: dispatch nothing until Resume, even before the server confirms
+async function loop() {
+  if (!game || driving === game.id) return;
+  const id = driving = game.id;
+  const mine = () => game && game.id === id;
+  try {
+    while (mine() && !hold) {
+      // Auto-resume: undo pauses caused by invalid replies or provider errors (never the viewer's Pause).
+      // The server still enforces the request cap, so this ends at "Request cap reached" at worst.
+      if (game.status === "paused" && autoResume && game.pause_reason && game.pause_reason !== "viewer") {
+        await sleep(game.pause_reason === "provider" ? 5000 : 1200);
+        if (!mine() || hold || !autoResume) break;
+        if (game.status !== "paused" || game.pause_reason === "viewer") continue;
+        const next = await api("POST", `/api/match/${id}/resume`, { auto: true });
+        if (!mine()) break;
+        game = next; render();
+        continue;
+      }
+      if (game.status !== "running") break;
+      const before = game.transcript.length;
+      let next;
+      try { next = await api("POST", `/api/match/${id}/turn`, { ply: game.ply }); }
+      catch (e) {
+        if (!mine()) break;
+        if (e.status !== 409) $("setup-err").textContent = e.message;
+        next = await api("GET", `/api/match/${id}`);
+      }
+      if (!mine()) break;
+      game = next; render();
+      for (let i = before; i < game.transcript.length && mine(); i++) await speakLine(game.transcript[i], i);
+      if (mine() && game.status === "running") await sleep(spectator ? 400 : 900);
+    }
+  } finally { if (driving === id) driving = null; }
+}
+
+async function sampleLoop() {
+  const me = sample;
+  if (!me || me.looping) return;
+  me.looping = true;
+  try {
+    while (sample === me && me.status === "running" && me.i < me.steps.length) {
+      await sleep(spectator ? 400 : me.i ? 1800 : 600);
+      if (sample !== me || me.status !== "running") return;
+      const s = me.steps[me.i++];
+      me.transcript.push({ kind: "line", color: s.color, san: s.san, text: s.text, fact: s.fact });
+      if (me.i === me.steps.length) {
+        me.status = "over"; me.result = "Move limit reached (sample replay)";
+        me.transcript.push({ kind: "status", text: me.result });
+      }
+      render();
+      await speakLine(me.transcript[me.transcript.length - (me.status === "over" ? 2 : 1)], null);
+    }
+  } finally { me.looping = false; }
+}
+
+function resetVote() { document.querySelector('input[name=vote][value=unjudged]').checked = true; $("vote-note").textContent = ""; $("copy-note").textContent = ""; }
+
+// Model list loads on the first click into a model field (a user action, so startup stays offline).
+let loading = null;
+function ensureCatalog() {
+  if (Object.keys(catalog).length) return Promise.resolve();
+  if (!loading) {
+    $("load-note").textContent = "Loading models…"; $("load-note").classList.remove("err");
+    loading = api("GET", "/api/models").then(list => {
+      catalog = Object.fromEntries(list.map(m => [m.id, m]));
+      $("load-note").textContent = `${list.length} models that support structured replies with reasoning off.`;
+      preflight();
+    }).catch(e => { $("load-note").textContent = e.message + " Click the field again to retry."; $("load-note").classList.add("err"); })
+      .finally(() => { loading = null; });
+  }
+  return loading;
+}
+
+const perM = x => x === 0 ? "free" : `$${(x * 1e6).toFixed(2)}`;
+
+// ARIA combobox: type to filter, arrows to move, Enter to pick, Escape to close.
+function attachCombo(input) {
+  const list = $(input.id + "-list");
+  let matches = [], active = -1;
+  const close = () => { list.hidden = true; input.setAttribute("aria-expanded", "false"); input.removeAttribute("aria-activedescendant"); };
+  const highlight = () => {
+    [...list.children].forEach((li, i) => li.setAttribute("aria-selected", String(i === active)));
+    if (active >= 0) { input.setAttribute("aria-activedescendant", `${input.id}-opt-${active}`); list.children[active].scrollIntoView({ block: "nearest" }); }
+  };
+  const choose = i => { input.value = matches[i].id; close(); preflight(); };
+  const update = () => {
+    if (!Object.keys(catalog).length) return close();
+    const terms = input.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+    matches = Object.values(catalog).filter(m => terms.every(t => `${m.id} ${m.name}`.toLowerCase().includes(t))).slice(0, 80);
+    active = matches.length ? 0 : -1;
+    list.replaceChildren(...(matches.length ? matches.map((m, i) => {
+      const li = el("li"); li.id = `${input.id}-opt-${i}`; li.dataset.i = i; li.setAttribute("role", "option");
+      li.append(el("span", null, m.id), el("span", "price", `${perM(m.prompt)} in · ${perM(m.completion)} out /M`));
+      return li;
+    }) : [el("li", "none", "No qualifying model matches.")]));
+    list.hidden = false; input.setAttribute("aria-expanded", "true"); highlight();
+  };
+  input.addEventListener("focus", async () => { await ensureCatalog(); if (document.activeElement === input) update(); });
+  input.addEventListener("input", () => { update(); preflight(); });
+  input.addEventListener("blur", close);
+  input.addEventListener("keydown", e => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (list.hidden) return update();
+      if (matches.length) { active = (active + (e.key === "ArrowDown" ? 1 : matches.length - 1)) % matches.length; highlight(); }
+    } else if (e.key === "Enter" && !list.hidden && active >= 0) { e.preventDefault(); choose(active); }
+    else if (e.key === "Escape" && !list.hidden) { e.preventDefault(); close(); }
+  });
+  list.addEventListener("mousedown", e => {   // mousedown + preventDefault keeps focus in the input
+    e.preventDefault();
+    const li = e.target.closest("li[role=option]");
+    if (li) choose(+li.dataset.i);
+  });
+}
+
+$("start").onclick = async () => {
+  $("setup-err").textContent = "";
+  if (!$("white").value.trim() || !$("black").value.trim()) {
+    $("setup").open = true; $("setup-err").textContent = "Pick a White and a Black model in Match setup first.";
+    $($("white").value.trim() ? "black" : "white").focus(); return;
+  }
+  if (!fullMoves()) { $("setup").open = true; $("setup-err").textContent = `Move limit must be 1 to ${CFG.max_full_moves} full moves.`; $("moves").focus(); return; }
+  sample = null; hold = false; resetVote();
+  try {
+    game = await api("POST", "/api/match", { white: $("white").value.trim(), black: $("black").value.trim(), tone: $("tone").value, full_moves: fullMoves(), start: $("start-pos").value,
+                                         voice_white: $("voice-white").value, voice_black: $("voice-black").value });
+  } catch (e) { $("setup-err").textContent = e.message; return; }
+  $("setup").open = false; render(); $("pause").focus(); loop();
+};
+
+$("sample").onclick = async () => {
+  game = null; resetVote(); $("setup-err").textContent = "";
+  const steps = await api("GET", "/api/sample");
+  sample = { steps, i: 0, status: "running", result: null,
+             transcript: [{ kind: "status", text: "Sample replay: a scripted game with scripted lines. Not a live match; no provider is called." }] };
+  $("setup").open = false; render(); $("pause").focus(); sampleLoop();
+};
+
+$("pause").onclick = async () => {
+  stopSpeech();
+  hold = true;
+  if (sample) { sample.status = "paused"; render(); $("resume").focus(); return; }
+  game = await api("POST", `/api/match/${game.id}/pause`); render();
+  $(game.status === "paused" ? "resume" : "stop").focus();
+};
+$("resume").onclick = async () => {
+  hold = false;
+  if (sample) { sample.status = "running"; render(); $("pause").focus(); sampleLoop(); return; }
+  game = await api("POST", `/api/match/${game.id}/resume`); render(); $("pause").focus(); loop();
+};
+$("stop").onclick = async () => {
+  stopSpeech();
+  hold = true;
+  if (sample) { sample.status = "over"; sample.result = "Stopped by viewer (sample replay)"; sample.transcript.push({ kind: "status", text: sample.result }); render(); $("new").focus(); return; }
+  game = await api("POST", `/api/match/${game.id}/stop`); render(); $("new").focus();
+};
+$("new").onclick = () => { stopSpeech(); game = null; sample = null; render(); $("turn").textContent = "Ready."; $("start").focus(); };
+
+document.querySelectorAll("input[name=vote]").forEach(r => r.onchange = async () => {
+  if (sample) { $("vote-note").textContent = `Banter vote: ${r.value}. (Sample replay; not saved.)`; return; }
+  try { game = await api("PUT", `/api/match/${game.id}/vote`, { choice: r.value }); $("vote-note").textContent = `Banter vote recorded: ${game.vote}. Chess result unchanged.`; }
+  catch (e) { $("vote-note").textContent = e.message; }
+});
+
+$("copy").onclick = async () => {
+  const entries = sample ? sample.transcript : game.transcript;
+  const head = sample ? "AI Chess Clean, sample replay (not live)" : `AI Chess Clean: ${game.white} (White) vs ${game.black} (Black)`;
+  const vote = document.querySelector("input[name=vote]:checked").value;
+  const text = [head, ...entries.map(e => e.kind === "line" ? `${e.color} ${e.san}: ${e.text}${e.fact ? `\n   (${e.fact})` : ""}` : `[${e.text}]`), `Banter vote: ${vote}`].join("\n");
+  try { await navigator.clipboard.writeText(text); $("copy-note").textContent = "Copied."; }
+  catch { $("copy-note").textContent = "Copy failed; select the transcript text instead."; }
+};
+
+for (const id of ["white", "black"]) attachCombo($(id));
+$("tone").replaceChildren(...Object.keys(CFG.tones).map(k => Object.assign(el("option"), { value: k, textContent: { playful: "Playful (PG)", sharp: "Sharp (PG-13)", own: "Model's own voice" }[k] || k })));
+$("start-pos").replaceChildren(...Object.entries(CFG.positions).map(([k, p]) => Object.assign(el("option"), { value: k, textContent: p.label })));
+$("start-pos").value = CFG.positions[localStorage.getItem("start-pos")] ? localStorage.getItem("start-pos") : "midgame";
+$("start-pos").onchange = () => { localStorage.setItem("start-pos", $("start-pos").value); preflight(); if (!game && !sample) render(); };
+$("moves").max = CFG.max_full_moves;
+$("moves").value = localStorage.getItem("moves") || CFG.full_moves;
+$("moves").addEventListener("input", () => { if (fullMoves()) localStorage.setItem("moves", fullMoves()); preflight(); showVoicesPf(); });
+if (!CFG.live) {
+  $("start").classList.remove("primary"); $("sample").classList.add("primary");
+  $("setup-err").textContent = "No OpenRouter key in .env, so live play is off. Sample replay still works.";
+}
+function showAuto() { $("autoresume").setAttribute("aria-pressed", String(autoResume)); $("autoresume").textContent = `Auto-resume: ${autoResume ? "on" : "off"}`; }
+$("autoresume").onclick = () => {
+  autoResume = !autoResume;
+  localStorage.setItem("autoresume", autoResume ? "1" : "0");
+  showAuto();
+  if (game) { render(); if (autoResume && game.status === "paused") loop(); }
+};
+showAuto();
+$("spectate").onclick = () => {
+  spectator = !spectator;
+  localStorage.setItem("spectator", spectator ? "1" : "0");
+  if (!spectator) stopSpeech();
+  showSpectate();
+};
+for (const side of ["white", "black"]) $("voice-" + side).onchange = e => { localStorage.setItem("hg-voice-" + side, e.target.value); showVoicesPf(); };
+fillVoices();
+showSpectate();
+preflight();
+render();
+</script>
+</body>
+</html>
