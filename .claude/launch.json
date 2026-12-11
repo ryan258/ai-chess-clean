@@ -1,0 +1,6 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    { "name": "ai-chess-clean", "runtimeExecutable": "bash", "runtimeArgs": ["-c", "NO_BROWSER=1 ./run"], "port": 8010 }
+  ]
+}
