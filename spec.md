@@ -1,12 +1,14 @@
 # AI Chess Clean — v1 spec
 
+**Status (2026-12-11):** v1 is built, offline-tested, and live-tested. Acceptance status and open items: [roadmap.md](roadmap.md). The dated sections after *Acceptance checks* record later decisions; where they differ from the original wording above, the later section wins, and the lines above have been updated to match.
+
 **Product promise:** Watch two live AI models play chess and talk trash about the actual game. The board decides who won at chess; the viewer decides who won the banter.
 
 Build this in `~/Projects/ai-chess-clean`. Use the original `~/Projects/ai-chess` as a behavioral reference only. Don't modify it, copy its credentials or game history, or reproduce its architecture by default.
 
 ## One-screen experience
 
-1. The arena opens on a chessboard with two labeled model selectors, one per color. Start from one fixed, sharp mid-game position (see Pre-mortem decisions); no setup wizard.
+1. The arena opens on a chessboard with two labeled model selectors, one per color. Start from the position chosen in Match setup: a sharp mid-game position (default) or the standard opening. No setup wizard.
 2. Before **Start live match**, show the model names, move limit, and maximum number of provider requests, including retries. Nothing calls a provider before Start.
 3. As the match runs, show whose turn it is, the latest accepted move, and that model's line beside it. Keep the transcript in order and distinguish model dialogue from status messages. Provide **Pause**, **Resume**, and **Stop**. All three must work with keyboard navigation.
 4. At the end, report the board result (or why play stopped). Offer a separate optional banter vote: White, Black, Tie, or Unjudged. The vote never changes the chess result.
@@ -16,7 +18,7 @@ Build this in `~/Projects/ai-chess-clean`. Use the original `~/Projects/ai-chess
 
 - Alternate the two selected models. The chess rules engine, not the model, owns the position, legal moves, and game result. For each turn, request one move and one short line of banter, with the current position and recent moves as context. Treat both fields as untrusted data; render banter as text.
 - Accept a legal move and its line together. Never advance the board on an illegal, malformed, stale, or duplicate response. Allow at most one retry per turn and charge it against the displayed cap; pause with a plain explanation if validation still fails.
-- Start with a short default cap of six full moves (12 turns, up to 24 requests with one retry each). Provider errors pause play. Stop or pause prevents further dispatch; a late response may not silently advance the board after either action. Count every dispatched attempt, including failures, and do not exceed the preflight cap.
+- Start with a short default cap of six full moves (12 turns, up to 24 requests with one retry each); the viewer may set 1–50 full moves per match. Provider errors pause play. Stop or pause prevents further dispatch; a late response may not silently advance the board after either action. Count every dispatched attempt, including failures, and do not exceed the preflight cap.
 - Use normal chess outcomes when the game ends naturally. If the demo stops at its turn limit, label it **Move limit reached** rather than declaring a winner by material. This deliberately differs from the original arena's adjudication rule.
 - Keep live provider credentials on the server. Use the user's existing local provider configuration only if available; don't put keys in the repo, browser, or logs. Starting the app and non-live tests make zero provider requests.
 
@@ -35,12 +37,12 @@ Tournaments, rankings, searchable archives, color-swapped comparisons, engine an
 
 - **Stack:** Python 3.12+, FastAPI, python-chess, one HTML page with plain JS (no HTMX). Managed with uv.
 - **Credentials:** OpenRouter key in this repo's own gitignored `.env`, created by the owner from `.env.example`. The app never writes it.
-- **Model selectors:** full OpenRouter catalog, fetched only when the user clicks **Load models**. Startup stays at zero provider requests. The catalog fetch is not counted against the move-request cap.
+- **Model selectors:** full OpenRouter catalog, fetched once when the user first clicks into a model field (no separate Load button). Each field is a keyboard-accessible autocomplete over the qualifying models: type words to filter, arrows to move, Enter to pick; each suggestion shows its price per million tokens. Startup stays at zero provider requests. The catalog fetch is not counted against the move-request cap.
 - **Cost guard:** any model may be picked. Preflight shows a worst-case cost: catalog prices × a fixed per-request token ceiling (start ~300 output tokens; show the ceiling on screen).
 - **Launch:** `./run` syncs deps if needed, starts the server, opens the browser.
 - **Prompting:** every turn's prompt lists the legal moves. The single retry also states what failed.
 - **Banter tone:** selector before Start, default Playful.
-- **Move cap:** fixed at 6 full moves for v1 (12 turns, ≤24 requests). Not user-adjustable.
+- **Move cap:** default 6 full moves (12 turns, ≤24 requests), adjustable per match in Match setup from 1 to 50 (remembered in the browser). Max requests = 4 × full moves; preflight cost and speech-request counts follow it. *(Changed 2026-12-11; was fixed at 6.)*
 - **Live smoke test:** two cheap paid models, within the 24-request cap. Run only with owner go-ahead; models picked at run time.
 - **Comparison check:** count setup steps for both apps and time only offline paths. No live calls. This narrows the acceptance check: it cannot claim a faster route to the first live move.
 - **Git:** repo initialized, `.env` ignored. No commits without explicit owner instruction.
@@ -57,7 +59,7 @@ Tournaments, rankings, searchable archives, color-swapped comparisons, engine an
 
 Failure modes found, and the guard chosen for each:
 
-1. **Board never decides anything** (6 full moves ≈ opening only). → Start every match from **one fixed, sharp, balanced mid-game FEN** where both sides have real tactics within 6 moves. Overrides "normal opening position". Cap stays fixed at 6.
+1. **Board never decides anything** (6 full moves ≈ opening only). → Start every match from **one fixed, sharp, balanced mid-game FEN** where both sides have real tactics within 6 moves. Overrides "normal opening position". Cap stays fixed at 6. *(Superseded later the same day: the move limit is adjustable and the standard opening is selectable; mid-game stays the default.)*
 2. **Banter ignores the game.** → Each prompt includes move facts (last move, captures, checks) and the opponent's last line. The live smoke test reports the share of lines that mention a piece, square, or move from this game; the owner judges quality.
 3. **Many paid models can't play** (format drift, reasoning burns the token ceiling). → The catalog dropdown shows only models that support structured output; reasoning is disabled on requests.
 4. **Resume after a failed turn breaks cap math.** → Resume gives that turn a fresh attempt + retry, charged against the remaining cap. If the cap runs out before turn 12, play ends labeled **Request cap reached** (distinct from Move limit reached).
@@ -78,3 +80,27 @@ Failure modes found, and the guard chosen for each:
 - **Accessibility:** the move list and transcript are real text (`aria-live="polite"`); the board is not the only source of state.
 - **No persistence** (explicit project exception to the default "reliable saves" intent): a refresh loses the match. A **Copy transcript** button is the only export.
 - Scripted tests inject a fake provider; no network access in tests.
+
+## Layout pass (2026-12-11, after live smoke test)
+
+- **Direction:** a comical way to learn chess. The trash talk is center stage; the board is second.
+- **Layout:** left: board (fixed 8×8 grid, equal squares, rank/file labels) with one row of controls under it showing only the buttons that apply. Right: **Match setup** as a closed accordion whose summary line shows models, move limit, max requests, and cost; then the trash-talk feed as chat bubbles, newest on top so the action never needs scrolling (White left, Black right, latest line largest; Copy transcript stays chronological); then result and vote.
+- **Learning captions:** each accepted move carries an engine-written "What happened" caption (piece, from → to, capture and its point value, check/checkmate). Never model-written.
+- **Truthful banter:** the prompt now includes an engine-written list of every piece on the board (by square, with "no queen"/"no rooks" when gone) and the material count, and asks for a joke that helps a beginner see what a move did, with true chess claims.
+
+## Spectator mode (2026-12-11)
+
+- **Toggle** in the controls row (remembered in the browser). When on, each accepted line is read aloud, and the match waits for the line to finish before requesting the next move, so the sides never talk over each other. Pause and Stop cut the current line.
+- **Live voices:** `heygen/heygen-voice-1-turbo:free` via OpenRouter `/audio/speech` (free, PCM only; the server wraps it as WAV). White and Black voices are chosen in Match setup (defaults Vincent and Nadine). The server only voices lines already in the match transcript and caches each one, so a match makes at most 12 speech requests. Preflight shows this.
+- **Sample replay** stays provider-free: it uses the browser's built-in voice (pitched apart per side). A failed HeyGen request falls back to the browser voice for that line and says so.
+
+## Auto-resume (2026-12-11)
+
+- **Toggle** in the controls row (remembered in the browser). When on, a pause caused by a failure (two invalid replies, or a provider error) resumes by itself: after about 1 s for invalid replies, 5 s for provider errors. The transcript logs "Auto-resumed after …".
+- It never undoes the viewer's own Pause (the server records why each pause happened and refuses an automatic resume of a viewer pause).
+- Each resume still charges the request cap, so at worst the match ends with **Request cap reached**.
+
+## Start position choice (2026-12-11)
+
+- Match setup has a **Start position** picker: *Sharp mid-game (Fried Liver)* (default, remembered in the browser) or *Standard opening*. This relaxes pre-mortem guard #1, which fixed the mid-game start when the move limit was locked at 6; with an adjustable limit, a full game from move 1 is a reasonable choice.
+- The board preview, preflight, setup summary, and the match's first transcript line show the chosen start. Sample replay still starts from the mid-game position.
