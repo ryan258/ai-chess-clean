@@ -110,7 +110,7 @@ def create(white: str = Body(...), black: str = Body(...), tone: str = Body("pla
     if voice_white not in openrouter.TTS_VOICES or voice_black not in openrouter.TTS_VOICES:
         raise HTTPException(400, "unknown voice")
     new = m.Match(white=white, black=black, tone=tone, voices={"White": voice_white, "Black": voice_black},
-                  full_moves=full_moves, board=chess.Board(m.POSITIONS[start][1]))
+                  full_moves=full_moves, start=start, board=chess.Board(m.POSITIONS[start][1]))
     new.log(f"Live match: {white} (White) vs {black} (Black). Start: {m.POSITIONS[start][0]}. {full_moves} full moves, up to {new.max_requests} requests.")
     app.state.matches = {new.id: new}  # ponytail: one live match at a time; no persistence in v1
     return new.view()

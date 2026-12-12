@@ -320,3 +320,34 @@ def test_provider_error_payload_as_plain_string(monkeypatch):
     monkeypatch.setattr(openrouter, "_request", lambda path, body=None, timeout=0: {"error": "quota exceeded"})
     with pytest.raises(m.ProviderError, match="quota exceeded"):
         openrouter.make_provider({})("x/ok", [])
+
+
+def test_short_name_turns_model_ids_into_characters():
+    assert m.short_name("anthropic/claude-haiku-4-5") == "Claude Haiku.4.5"
+    assert m.short_name("openai/gpt-5") == "GPT.5"
+    assert m.short_name("a/white") == "White"
+
+
+def test_fact_check_stamps_explicit_claims_only():
+    board = chess.Board(m.START_FEN)
+    move = board.parse_san("Nxf7")
+    before = board.copy()
+    board.push(move)
+    assert m.fact_check(before, move, board, "Your pawn is gone.") == ("TRUE", "the pawn was captured")
+    assert m.fact_check(before, move, board, "I took your queen.")[0] == "CAUGHT"
+    assert m.fact_check(before, move, board, "Check. Your king walks.")[0] == "CAUGHT"
+    assert m.fact_check(before, move, board, "Fried Liver, served hot.") == ("UNCHECKED", "")
+
+
+def test_prompt_asks_for_one_short_punchline(client):
+    msgs = m.build_messages(chess.Board(m.START_FEN), [], None, "playful", "x/y", None)
+    text = "".join(x["content"] for x in msgs)
+    assert "12 words or fewer" in text and "fact-check stamp" in text
+
+
+def test_accepted_line_carries_stamp_position_and_capture_points(client):
+    g = play(client, start(client, Script([reply("Nxf7", "I took your queen.")]))).json()
+    line = g["transcript"][-1]
+    assert line["stamp"] == "CAUGHT" and "queen" in line["reason"]
+    assert line["points"] == 1 and line["fen"] != m.START_FEN
+    assert all(s["stamp"] in {"TRUE", "CAUGHT", "UNCHECKED"} and s["fen"] for s in client.get("/api/sample").json())
