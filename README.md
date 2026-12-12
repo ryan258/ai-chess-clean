@@ -26,7 +26,9 @@ Choices (toggles, move limit, start position, voices) are remembered in the brow
 
 ## After the match
 
-The result card shows the chess result, a separate banter vote (White, Black, Tie, Unjudged) that never changes the result, and **Copy transcript**. Nothing is saved across restarts.
+The result card shows the chess result, the moment of the match (the biggest capture, mate, or check), a separate banter vote (White, Black, Tie, Unjudged) that never changes the result, and **Copy transcript**. Every line also carries an engine fact-check stamp (TRUE, CAUGHT LYING, or UNCHECKED) next to its caption.
+
+To share a match, use **Export clip** (a vertical captioned WebM replay with the Spectator voices for live matches, timed captions for the silent sample) or **Export share card** (a vertical PNG with the final board, the moment of the match, and a "Vote in comments" prompt). **Rematch, colors swapped** starts the same pairing again with colors exchanged. Nothing is saved across restarts: exports are downloads you choose to make, not an archive.
 
 ## Tests
 

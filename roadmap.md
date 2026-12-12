@@ -1,6 +1,6 @@
 # Roadmap
 
-Status as of 2026-12-11. Spec and decisions: [spec.md](spec.md).
+Status as of 2026-12-12. Spec and decisions: [spec.md](spec.md).
 
 ## v1: done
 
@@ -14,8 +14,10 @@ Status as of 2026-12-11. Spec and decisions: [spec.md](spec.md).
 
 Added after the spec: trash-talk-first layout with beginner captions, newest line on top, model autocomplete, pieces list in the prompt, Spectator mode (HeyGen voices, paced), Auto-resume, adjustable move limit (1–50), standard or mid-game start.
 
+Shareable outputs (2026-12-12): character names for model IDs, fact-check stamps, moment of the match, vertical clip export with voices and burned-in captions, PNG share card with a comments vote prompt, copy text upgraded with stamps and moment, and rematch with colors swapped. Matches still are not saved server-side; exports are on-demand downloads.
+
 ## Open
 
-- **Truthful banter.** With material and a pieces list in the prompt, weaker models still make false claims (4 of 12 lines in one Haiku/DeepSeek run). Next lever: a cheap engine check on each line, or show the caption more prominently than the joke.
+- **Truthful banter.** With material and a pieces list in the prompt, weaker models still make false claims (4 of 12 lines in one Haiku/DeepSeek run). Shipped: a cheap engine fact-check (`match.fact_check`) stamps each accepted line TRUE, CAUGHT LYING, or UNCHECKED beside its caption, and the prompt now asks for one short punchline (the caption does the teaching). Open: watch the CAUGHT rate on live runs, and widen the checker (forks, squares) only if caught claims keep slipping through.
 - **HeyGen voice list is hard-coded** (`openrouter.TTS_VOICES`). Refresh it if the provider changes it.
 - **One live match at a time, nothing saved.** Deliberate for v1; persistence stays in the original app.
