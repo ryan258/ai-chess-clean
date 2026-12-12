@@ -8,7 +8,7 @@ import wave
 import urllib.error
 import urllib.request
 
-from match import OUTPUT_TOKENS, REPLY_SCHEMA, ProviderError
+from match import COMMENTARY_SCHEMA, OUTPUT_TOKENS, REPLY_SCHEMA, ProviderError
 
 BASE = "https://openrouter.ai/api/v1"
 TIMEOUT_S = 45
@@ -88,10 +88,10 @@ def fetch_catalog() -> list[dict]:
     } for m in data if usable(m)), key=lambda m: m["id"])
 
 
-def make_provider(catalog: dict[str, dict]):
+def _make_chat(catalog: dict[str, dict], schema: dict):
     def provider(model: str, messages: list[dict]) -> str:
         body = {"model": model, "messages": messages, "max_tokens": OUTPUT_TOKENS,
-                "response_format": REPLY_SCHEMA, "provider": {"require_parameters": True}}
+                "response_format": schema, "provider": {"require_parameters": True}}
         if catalog.get(model, {}).get("reasoning"):
             body["reasoning"] = {"enabled": False}
         data = _request("/chat/completions", body)
@@ -103,3 +103,11 @@ def make_provider(catalog: dict[str, dict]):
         except (KeyError, IndexError, TypeError):
             raise ProviderError("provider reply had no message") from None
     return provider
+
+
+def make_provider(catalog: dict[str, dict]):
+    return _make_chat(catalog, REPLY_SCHEMA)
+
+
+def make_commentator_provider(catalog: dict[str, dict]):
+    return _make_chat(catalog, COMMENTARY_SCHEMA)

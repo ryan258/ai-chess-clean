@@ -1,6 +1,7 @@
 """Offline acceptance tests. A scripted provider stands in for OpenRouter; any real network call fails the run."""
 import json
 import urllib.request
+from pathlib import Path
 
 import chess
 import pytest
@@ -49,6 +50,7 @@ def client():
     c.headers["X-Token"] = server.TOKEN
     yield c
     server.app.state.provider = None
+    server.app.state.commentator_provider = None
     server.app.state.catalog = None
 
 
@@ -176,6 +178,17 @@ def test_sample_replay_is_legal_and_offline(client):
     assert len(steps) == m.MAX_TURNS and steps[0]["san"] == "Nxf7"
 
 
+def test_env_default_models_reach_page_config(client, monkeypatch):
+    monkeypatch.setenv("DEFAULT_WHITE_MODEL", "a/white")
+    monkeypatch.setenv("DEFAULT_BLACK_MODEL", "b/black")
+    monkeypatch.setenv("DEFAULT_COMMENTATOR_MODEL", "a/white")
+    text = client.get("/").text
+    assert '"default_models": {"white": "a/white", "black": "b/black", "commentator": "a/white"}' in text
+    for key in ("DEFAULT_WHITE_MODEL", "DEFAULT_BLACK_MODEL", "DEFAULT_COMMENTATOR_MODEL"):
+        monkeypatch.delenv(key, raising=False)
+    assert '"default_models": {"white": "", "black": "", "commentator": ""}' in client.get("/").text
+
+
 def test_startup_page_is_offline_and_guarded(client):
     assert '"token"' in client.get("/").text
     assert client.post("/api/match", json={}, headers={"X-Token": "nope"}).status_code == 403
@@ -250,6 +263,30 @@ def test_speak_voices_only_transcript_lines_once_each(client):
         assert spoken == [("Fried liver!", "vincent")]  # cached: one provider request per line
         assert client.post(f"/api/match/{g['id']}/speak/99").status_code == 404
         assert client.post(f"/api/match/{g['id']}/speak/{i}", headers={"X-Token": "nope"}).status_code == 403
+    finally:
+        server.app.state.speaker = None
+
+
+def test_commentary_speak_voices_broadcaster_once_each(client):
+    spoken = []
+    server.app.state.speaker = lambda text, voice: spoken.append((text, voice)) or b"RIFFfake"
+    server.app.state.provider = Script([reply("Nxf7", "Fried liver!")])
+    try:
+        bad = client.post("/api/match", json={"white": "a/white", "black": "b/black", "voice_commentator": "nobody"})
+        assert bad.status_code == 400
+        r = client.post("/api/match", json={"white": "a/white", "black": "b/black", "voice_commentator": "lucian"})
+        assert r.status_code == 200, r.text
+        g = play(client, r.json()).json()
+        i = len(g["transcript"]) - 1
+        line = g["transcript"][i]
+        assert client.post(f"/api/match/{g['id']}/commentary-speak/0").status_code == 404
+        for _ in range(2):
+            resp = client.post(f"/api/match/{g['id']}/commentary-speak/{i}")
+            assert resp.status_code == 200 and resp.headers["content-type"] == "audio/wav"
+        assert spoken == [(line["commentary"], "lucian")]  # cached: one provider request per commentary
+        assert client.post(f"/api/match/{g['id']}/commentary-speak/99").status_code == 404
+        assert client.post(f"/api/match/{g['id']}/speak/{i}").status_code == 200
+        assert spoken[-1] == (line["text"], "vincent") and len(spoken) == 2
     finally:
         server.app.state.speaker = None
 
@@ -342,7 +379,7 @@ def test_fact_check_stamps_explicit_claims_only():
 def test_prompt_asks_for_one_short_punchline(client):
     msgs = m.build_messages(chess.Board(m.START_FEN), [], None, "playful", "x/y", None)
     text = "".join(x["content"] for x in msgs)
-    assert "12 words or fewer" in text and "fact-check stamp" in text
+    assert "24 words or fewer" in text and "fact-check stamp" in text
 
 
 def test_accepted_line_carries_stamp_position_and_capture_points(client):
@@ -354,8 +391,15 @@ def test_accepted_line_carries_stamp_position_and_capture_points(client):
 
 
 def test_tone_library_is_wide_and_valid():
-    assert len(m.TONES) >= 18
+    assert len(m.TONES) == 42
     assert {"playful", "coach", "grandmaster", "pirate", "chef"} <= set(m.TONES)
+    assert {"herald", "dragon", "vampire", "wizard", "knight", "samurai", "viking", "gladiator",
+            "ringmaster", "madscientist", "spy", "superhero", "henchman", "butler", "grandma",
+            "robot", "alien", "reaper", "mascot", "bard", "auctioneer", "therapist", "streamer",
+            "weather"} <= set(m.TONES)
+    assert all(len(v) > 40 for v in m.TONES.values())
+    labels = (Path(__file__).parent.parent / "static/index.html").read_text().split("const TONE_LABELS")[1].split("};")[0]
+    assert all(f"{key}:" in labels or f'"{key}":' in labels for key in m.TONES)
     assert "plan" in m.TONES["coach"] and "weak squares" in m.TONES["grandmaster"]
 
 
@@ -374,6 +418,243 @@ def test_prompt_demands_funny_educational_strategy_aimed_lines():
     text = "".join(x["content"] for x in msgs)
     assert "Strategy brief:" in text
     assert "hilarious" in text and "chess educational" in text and "one true chess idea" in text
+
+
+def test_prompt_carries_full_history_own_line_and_plan_instruction():
+    board = chess.Board(m.START_FEN)
+    board.push_san("Nxf7")
+    board.push_san("Kxf7")
+    msgs = m.build_messages(board, ["Nxf7", "Kxf7"], "your setup is dust", "coach", "x/y", None,
+                            own_line="my knight raid begins")
+    text = "".join(x["content"] for x in msgs)
+    assert "Move history (all plies, chronological, W=White B=Black): W:Nxf7 B:Kxf7" in text
+    assert "Your last move: Nxf7" in text and "Opponent's last move: Kxf7" in text
+    assert '"my knight raid begins"' in text
+    assert "Execute a plan across turns" in text and "pay off earlier setups" in text
+
+    long_text = m.build_messages(chess.Board(m.START_FEN), [f"m{i}" for i in range(12)], None,
+                                 "playful", "x/y", None)[1]["content"]
+    assert "W:m0" in long_text and "B:m11" in long_text  # nothing drops out after 8 plies
+
+    dlg = [("White", "w" * m.LINE_CHARS), ("Black", "b" * m.LINE_CHARS)] * 3  # maxed lines at the move limit
+    max_msgs = m.build_messages(chess.Board(m.START_FEN), ["Qxf7+"] * 100, "x" * m.LINE_CHARS, "sharp",
+                                "someone/model-with-a-long-name", "y" * 200, own_line="z" * m.LINE_CHARS,
+                                dialogue=dlg)
+    assert len("".join(x["content"] for x in max_msgs)) / 3 < m.INPUT_TOKENS
+
+
+def test_prompt_requires_direct_reply_and_carries_recent_dialogue():
+    board = chess.Board(m.START_FEN)
+    board.push_san("Nxf7")
+    board.push_san("Kxf7")
+    dialogue = [("White", "I retire your bodyguard."), ("Black", "Your king walks now."),
+                ("White", "My raid continues.")]
+    msgs = m.build_messages(board, ["Nxf7", "Kxf7"], "Your king walks now.", "coach", "x/y", None,
+                            own_line="My raid continues.", dialogue=dialogue)
+    text = "".join(x["content"] for x in msgs)
+    assert "Talk with the opponent, not past them" in text
+    assert "first clause must directly answer it" in text
+    assert 'Recent dialogue (last 6 lines, chronological): W:"I retire your bodyguard." B:"Your king walks now." W:"My raid continues."' in text
+    assert text.index("Recent dialogue") < text.index("Legal moves:")
+    fallback = m.build_messages(board, ["Nxf7", "Kxf7"], "Your king walks now.", "coach", "x/y", None)[1]["content"]
+    assert "Opponent's last line to answer:" in fallback
+
+
+def test_turn_prompt_includes_recent_dialogue_from_transcript(client):
+    script = Script([reply("Nxf7", "I retire your bodyguard."), reply("Kxf7", "Your king walks now."),
+                     reply("Qf3+", "Nice try, now check.")])
+    g = start(client, script)
+    for _ in range(3):
+        g = play(client, g).json()
+    third = script.calls[2][1][1]["content"]
+    assert 'W:"I retire your bodyguard." B:"Your king walks now."' in third
+    assert "Opponent's last line to answer:" not in third  # the dialogue block carries both latest lines
+
+
+def test_commentary_is_history_aware_and_engine_true(client):
+    def commentary_for(board, sans, stamp=""):
+        out, played = [], []
+        for san in sans:
+            move = board.parse_san(san)
+            before = board.copy()
+            board.push(move)
+            played.append(san)
+            out.append(m.commentary(before, board, move, san, played, stamp))
+        return out
+
+    text = commentary_for(chess.Board(m.START_FEN), ["Nxf7"])[0]
+    assert text.startswith("Clean grab") and "removes the pawn" in text and "White leads by 1" in text
+    caught = commentary_for(chess.Board(m.START_FEN), ["Nxf7"], "CAUGHT")[0]
+    assert "Booth review flags" in caught
+    check = commentary_for(chess.Board(m.START_FEN), ["Nxf7", "Kxf7", "Qf3+"])[-1]
+    assert "gives check" in check and "setup was Nxf7 two plies ago" in check
+    mate = commentary_for(chess.Board(), ["e4", "e5", "Bc4", "Nc6", "Qh5", "Nf6", "Qxf7#"])[-1]
+    assert mate.startswith("Checkmate with Qxf7#")
+    quiet = commentary_for(chess.Board(), ["e4", "e5", "Nf3", "Nc6", "Bb5"])[-1]
+    assert "answers Nc6" in quiet and "idea from Nf3" in quiet
+
+    steps = client.get("/api/sample").json()
+    assert all(s["commentary"] for s in steps) and "gives check" in steps[2]["commentary"]
+
+    script = Script([reply("Nxf7", "I retire your bodyguard."), reply("Kxf7", "Your king walks now.")])
+    g = start(client, script)
+    g = play(client, g).json()
+    lines = [e for e in g["transcript"] if e["kind"] == "line"]
+    assert len(lines) == 1 and g["transcript"][-1]["san"] == "Nxf7"
+    assert "removes the pawn" in lines[0]["commentary"]
+
+
+def test_ai_commentator_call_per_move_counts_budget_and_replaces_template(client):
+    players = Script([reply("Nxf7", "I retire your bodyguard."), reply("Kxf7", "Your king walks now.")])
+    comm = Script([json.dumps({"commentary": "AI call one: the knight takes the pawn!"}),
+                   json.dumps({"commentary": "AI call two: the king recaptures at once!"})])
+    server.app.state.provider = players
+    server.app.state.commentator_provider = comm
+    bad = client.post("/api/match", json={"white": "a/white", "black": "b/black", "commentator": "x/nope"})
+    assert bad.status_code == 400
+    r = client.post("/api/match", json={"white": "a/white", "black": "b/black", "commentator": "b/black"})
+    assert r.status_code == 200, r.text
+    g = play(client, r.json()).json()
+    g = play(client, g).json()
+    lines = [e for e in g["transcript"] if e["kind"] == "line"]
+    assert [e["commentary"] for e in lines] == ["AI call one: the knight takes the pawn!",
+                                                "AI call two: the king recaptures at once!"]
+    assert [c[0] for c in comm.calls] == ["b/black", "b/black"]
+    assert "sports broadcaster" in comm.calls[0][1][0]["content"]
+    second_user = comm.calls[1][1][1]["content"]
+    assert "Move history (all plies" in second_user and 'W:"I retire your bodyguard."' in second_user
+    assert g["commentator"] == "b/black" and g["commentary_used"] == 2
+    assert g["max_commentary"] == 12 and g["requests_used"] == 2
+
+
+def test_ai_commentator_failure_falls_back_to_engine_commentary(client):
+    server.app.state.provider = Script([reply("Nxf7", "Fried liver!")])
+    server.app.state.commentator_provider = Script([m.ProviderError("HTTP 503: busy")])
+    r = client.post("/api/match", json={"white": "a/white", "black": "b/black", "commentator": "b/black"})
+    assert r.status_code == 200, r.text
+    g = play(client, r.json()).json()
+    line = [e for e in g["transcript"] if e["kind"] == "line"][0]
+    assert line["commentary"].startswith("Clean grab")  # engine template carries the move
+    assert any("Commentator call failed" in e.get("text", "") for e in g["transcript"])
+    assert g["commentary_used"] == 1 and g["status"] == "running"
+
+
+def test_commentary_personalities_compose_and_custom_override_wins(client):
+    board = chess.Board(m.START_FEN)
+    move = board.parse_san("Nxf7")
+    entry = {"color": "White", "san": "Nxf7", "text": "Got your pawn.", "fact": "capture", "stamp": "TRUE"}
+    board.push(move)
+    analyst = m.build_commentary_messages(board, ["Nxf7"], entry, [], tone="analyst")[0]["content"]
+    assert analyst.startswith(m.COMMENTARY_SYSTEM)
+    assert analyst.endswith("\nBroadcast personality: " + m.COMMENTARY_TONES["analyst"])
+    custom = m.build_commentary_messages(board, ["Nxf7"], entry, [], tone="noir",
+                                         prompt_text="CUSTOM BOOTH RULE")[0]["content"]
+    assert custom == "CUSTOM BOOTH RULE"
+    labels = (Path(__file__).parent.parent / "static/index.html").read_text().split("const COMMENTARY_TONE_LABELS")[1].split("};")[0]
+    assert all(f"{key}:" in labels for key in m.COMMENTARY_TONES)
+
+    server.app.state.provider = Script([reply("Nxf7", "Got your pawn.")])
+    server.app.state.commentator_provider = Script([json.dumps({"commentary": "Hype call."})])
+    bad = client.post("/api/match", json={"white": "a/white", "black": "b/black",
+                                          "commentator": "b/black", "commentator_tone": "nope"})
+    assert bad.status_code == 400
+    r = client.post("/api/match", json={"white": "a/white", "black": "b/black",
+                                        "commentator": "b/black", "commentator_tone": "hype"})
+    assert r.status_code == 200, r.text
+    g = play(client, r.json()).json()
+    comm_system = server.app.state.commentator_provider.calls[0][1][0]["content"]
+    assert comm_system.endswith("\nBroadcast personality: " + m.COMMENTARY_TONES["hype"])
+    assert g["commentator_tone"] == "hype"
+
+
+def test_commentary_modes_gate_ai_calls_and_templates(client):
+    server.app.state.provider = Script([reply(san) for san in ("Nxf7", "Kxf7", "Qf3+")])
+    comm = Script([json.dumps({"commentary": "BIG ONE"}), json.dumps({"commentary": "BIG TWO"})])
+    server.app.state.commentator_provider = comm
+    bad = client.post("/api/match", json={"white": "a/white", "black": "b/black",
+                                          "commentator": "b/black", "commentator_mode": "nope"})
+    assert bad.status_code == 400
+    r = client.post("/api/match", json={"white": "a/white", "black": "b/black",
+                                        "commentator": "b/black", "commentator_mode": "big"})
+    assert r.status_code == 200, r.text
+    g = r.json()
+    for _ in range(3):
+        g = play(client, g).json()
+    lines = [e for e in g["transcript"] if e["kind"] == "line"]
+    assert [e["commentary"] for e in lines] == ["", "BIG ONE", "BIG TWO"]  # pawn grab stays silent
+    assert len(comm.calls) == 2 and g["commentary_used"] == 2 and g["commentator_mode"] == "big"
+
+    server.app.state.provider = Script([reply(san) for san, _ in m.SAMPLE[:5]])
+    comm = Script([json.dumps({"commentary": "QUIET ONE"}), json.dumps({"commentary": "QUIET TWO"})])
+    server.app.state.commentator_provider = comm
+    r = client.post("/api/match", json={"white": "a/white", "black": "b/black",
+                                        "commentator": "b/black", "commentator_mode": "quiet"})
+    g = r.json()
+    for _ in range(5):
+        g = play(client, g).json()
+    lines = [e for e in g["transcript"] if e["kind"] == "line"]
+    assert [e["commentary"] for e in lines] == ["", "", "", "QUIET ONE", "QUIET TWO"]
+    assert len(comm.calls) == 2 and g["commentary_used"] == 2
+
+    server.app.state.provider = Script([reply("Nxf7")])
+    comm = Script([])
+    server.app.state.commentator_provider = comm
+    r = client.post("/api/match", json={"white": "a/white", "black": "b/black",
+                                        "commentator": "b/black", "commentator_mode": "off"})
+    g = play(client, r.json()).json()
+    line = [e for e in g["transcript"] if e["kind"] == "line"][0]
+    assert line["commentary"] == "" and comm.calls == [] and g["commentary_used"] == 0
+
+
+def test_custom_character_instructions_override_library_and_commentary_prompts(client):
+    players = Script([reply("Nxf7", "I retire your bodyguard."), reply("Kxf7", "Your king walks now.")])
+    comm = Script([json.dumps({"commentary": "Booth call one."}), json.dumps({"commentary": "Booth call two."})])
+    server.app.state.provider = players
+    server.app.state.commentator_provider = comm
+    too_long = client.post("/api/match", json={"white": "a/white", "black": "b/black",
+                                               "tone_white_text": "x" * (m.MAX_TONE_CHARS + 1)})
+    assert too_long.status_code == 400
+    too_long_comm = client.post("/api/match", json={"white": "a/white", "black": "b/black",
+                                                    "commentator_prompt": "x" * (m.MAX_COMMENTARY_PROMPT_CHARS + 1)})
+    assert too_long_comm.status_code == 400
+    r = client.post("/api/match", json={"white": "a/white", "black": "b/black", "commentator": "b/black",
+                                        "tone_white_text": "CUSTOM WHITE RULE",
+                                        "tone_black_text": "CUSTOM BLACK RULE",
+                                        "commentator_prompt": "CUSTOM BOOTH RULE"})
+    assert r.status_code == 200, r.text
+    g = play(client, r.json()).json()
+    g = play(client, g).json()
+    assert "CUSTOM WHITE RULE" in players.calls[0][1][0]["content"]
+    assert "Playful and PG" not in players.calls[0][1][0]["content"]
+    assert "CUSTOM BLACK RULE" in players.calls[1][1][0]["content"]
+    assert comm.calls[0][1][0]["content"] == "CUSTOM BOOTH RULE"
+    assert g["white_tone_text"] == "CUSTOM WHITE RULE" and g["black_tone_text"] == "CUSTOM BLACK RULE"
+    assert g["commentator_prompt"] == "CUSTOM BOOTH RULE"
+
+
+def test_move_limit_match_can_be_extended_more_rounds(client):
+    script = Script([reply(san, f"line {i}") for i, (san, _) in enumerate(m.SAMPLE[:8])])
+    server.app.state.provider = script
+    r = client.post("/api/match", json={"white": "a/white", "black": "b/black", "full_moves": 2})
+    assert r.status_code == 200, r.text
+    g = r.json()
+    assert client.post(f"/api/match/{g['id']}/extend", json={"extra_full_moves": 2}).status_code == 409
+    while g["status"] == "running":
+        g = play(client, g).json()
+    assert g["result"] == "Move limit reached" and g["ply"] == 4 and g["requests_used"] == 4
+    assert client.post(f"/api/match/{g['id']}/extend", json={"extra_full_moves": 0}).status_code == 400
+    assert client.post(f"/api/match/{g['id']}/extend", json={"extra_full_moves": 26}).status_code == 400
+    g = client.post(f"/api/match/{g['id']}/extend", json={"extra_full_moves": 2}).json()
+    assert g["status"] == "running" and g["result"] is None
+    assert g["full_moves"] == 4 and g["max_requests"] == 16 and g["requests_used"] == 4
+    assert "Continued by viewer for 2 more full moves" in g["transcript"][-1]["text"]
+    while g["status"] == "running":
+        g = play(client, g).json()
+    assert g["result"] == "Move limit reached" and g["ply"] == 8
+    g = client.post(f"/api/match/{g['id']}/extend", json={"extra_full_moves": 1}).json()
+    assert g["status"] == "running" and g["full_moves"] == 5 and g["max_requests"] == 20
+    g = client.post(f"/api/match/{g['id']}/stop").json()
+    assert client.post(f"/api/match/{g['id']}/extend", json={"extra_full_moves": 1}).status_code == 409
 
 
 def test_each_side_gets_its_own_tone(client):

@@ -37,6 +37,7 @@ app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
 app.state.catalog = None  # dict id -> model, filled on the first click into a model field
 app.state.provider = None  # tests inject a scripted provider here
+app.state.commentator_provider = None  # tests inject a scripted broadcaster here
 app.state.speaker = None  # tests inject a fake text-to-speech here
 app.state.matches = {}
 
@@ -57,6 +58,15 @@ def provider():
     return app.state.provider or openrouter.make_provider(app.state.catalog or {})
 
 
+def commentator_provider():
+    """Broadcaster callable, or None for engine templates (scripted player tests inject none)."""
+    if app.state.commentator_provider is not None:
+        return app.state.commentator_provider
+    if app.state.provider is not None:
+        return None
+    return openrouter.make_commentator_provider(app.state.catalog or {})
+
+
 def get_match(match_id: str) -> m.Match:
     found = app.state.matches.get(match_id)
     if not found:
@@ -71,6 +81,12 @@ def index() -> str:
         "positions": {k: {"label": label, "fen": fen} for k, (label, fen) in m.POSITIONS.items()}, "full_moves": m.FULL_MOVES, "max_full_moves": m.MAX_FULL_MOVES,
         "input_tokens": m.INPUT_TOKENS, "output_tokens": m.OUTPUT_TOKENS,
         "tones": {k: v for k, v in m.TONES.items()}, "voices": openrouter.TTS_VOICES,
+        "commentary_prompt": m.COMMENTARY_SYSTEM, "commentator_tones": dict(m.COMMENTARY_TONES),
+        "default_models": {
+            "white": os.environ.get("DEFAULT_WHITE_MODEL", "").strip(),
+            "black": os.environ.get("DEFAULT_BLACK_MODEL", "").strip(),
+            "commentator": os.environ.get("DEFAULT_COMMENTATOR_MODEL", "").strip(),
+        },
     }
     html = (ROOT / "static" / "index.html").read_text()
     return html.replace("/*CONFIG*/null", json.dumps(config).replace("</", "<\\/"))
@@ -95,7 +111,12 @@ def sample() -> list[dict]:
 def create(white: str = Body(...), black: str = Body(...), tone: str = Body("playful"),
            tone_white: str | None = Body(None), tone_black: str | None = Body(None),
            voice_white: str = Body("vincent"), voice_black: str = Body("nadine"),
-           full_moves: int = Body(m.FULL_MOVES), start: str = Body("midgame")) -> dict:
+           voice_commentator: str = Body("gareth"),
+           full_moves: int = Body(m.FULL_MOVES), start: str = Body("midgame"),
+           commentator: str | None = Body(None),
+           tone_white_text: str | None = Body(None), tone_black_text: str | None = Body(None),
+           commentator_prompt: str | None = Body(None), commentator_tone: str = Body("sports"),
+           commentator_mode: str = Body("every")) -> dict:
     if not live_ready():
         raise HTTPException(400, "No OpenRouter key in .env, so live play is unavailable. Try Sample replay.")
     catalog = app.state.catalog or {}
@@ -108,10 +129,27 @@ def create(white: str = Body(...), black: str = Body(...), tone: str = Body("pla
         raise HTTPException(400, f"move limit must be 1 to {m.MAX_FULL_MOVES} full moves")
     if start not in m.POSITIONS:
         raise HTTPException(400, "unknown start position")
-    if voice_white not in openrouter.TTS_VOICES or voice_black not in openrouter.TTS_VOICES:
+    if (voice_white not in openrouter.TTS_VOICES or voice_black not in openrouter.TTS_VOICES
+            or voice_commentator not in openrouter.TTS_VOICES):
         raise HTTPException(400, "unknown voice")
+    if commentator is not None and commentator not in catalog:
+        raise HTTPException(400, f"Commentator model {commentator!r} is not in the loaded model list.")
+    if commentator_tone not in m.COMMENTARY_TONES:
+        raise HTTPException(400, "unknown commentator personality")
+    if commentator_mode not in m.COMMENTARY_MODES:
+        raise HTTPException(400, "unknown commentator mode")
+    for label, text, limit in (("White character", tone_white_text, m.MAX_TONE_CHARS),
+                               ("Black character", tone_black_text, m.MAX_TONE_CHARS),
+                               ("Commentator", commentator_prompt, m.MAX_COMMENTARY_PROMPT_CHARS)):
+        if text is not None and (not text.strip() or len(text) > limit):
+            raise HTTPException(400, f"{label} instructions must be 1 to {limit} characters")
     new = m.Match(white=white, black=black, tone=tone, white_tone=tone_white or tone, black_tone=tone_black or tone,
-                  voices={"White": voice_white, "Black": voice_black},
+                  voices={"White": voice_white, "Black": voice_black, "Commentator": voice_commentator},
+                  commentator=commentator,
+                  white_tone_text=tone_white_text.strip() if tone_white_text else None,
+                  black_tone_text=tone_black_text.strip() if tone_black_text else None,
+                  commentator_prompt=commentator_prompt.strip() if commentator_prompt else None,
+                  commentator_tone=commentator_tone, commentator_mode=commentator_mode,
                   full_moves=full_moves, start=start, board=chess.Board(m.POSITIONS[start][1]))
     new.log(f"Live match: {white} (White) vs {black} (Black). Start: {m.POSITIONS[start][0]}. {full_moves} full moves, up to {new.max_requests} requests.")
     app.state.matches = {new.id: new}  # ponytail: one live match at a time; no persistence in v1
@@ -127,7 +165,19 @@ def state(match_id: str) -> dict:
 def turn(match_id: str, ply: int = Body(..., embed=True)) -> dict:
     game = get_match(match_id)
     try:
-        game.play_turn(ply, provider())
+        game.play_turn(ply, provider(), commentator_provider())
+    except m.Conflict as e:
+        raise HTTPException(409, str(e))
+    return game.view()
+
+
+@app.post("/api/match/{match_id}/extend", dependencies=[Depends(guard)])
+def extend(match_id: str, extra_full_moves: int = Body(..., embed=True)) -> dict:
+    if not 1 <= extra_full_moves <= 25:
+        raise HTTPException(400, "extra full moves must be 1 to 25")
+    game = get_match(match_id)
+    try:
+        game.extend(extra_full_moves)
     except m.Conflict as e:
         raise HTTPException(409, str(e))
     return game.view()
@@ -149,6 +199,26 @@ def speak(match_id: str, index: int) -> Response:
             raise HTTPException(502, f"Voice unavailable: {e}")
         with game.lock:
             cached = game.audio.setdefault(index, cached)
+    return Response(cached, media_type="audio/wav")
+
+
+@app.post("/api/match/{match_id}/commentary-speak/{index}", dependencies=[Depends(guard)])
+def commentary_speak(match_id: str, index: int) -> Response:
+    """Voice the broadcaster line attached to one accepted move, at most once each (cached)."""
+    game = get_match(match_id)
+    with game.lock:
+        entry = game.transcript[index] if 0 <= index < len(game.transcript) else None
+        text = entry.get("commentary") if entry and entry["kind"] == "line" else None
+        cached = game.commentary_audio.get(index)
+    if not text:
+        raise HTTPException(404, "no commentary at that index")
+    if cached is None:
+        try:
+            cached = (app.state.speaker or openrouter.speak)(text, game.voices["Commentator"])
+        except m.ProviderError as e:
+            raise HTTPException(502, f"Voice unavailable: {e}")
+        with game.lock:
+            cached = game.commentary_audio.setdefault(index, cached)
     return Response(cached, media_type="audio/wav")
 
 
