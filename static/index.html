@@ -136,8 +136,10 @@
         <select id="start-pos"></select>
         <label for="moves">Move limit (full moves, 1–50)</label>
         <input id="moves" type="number" min="1" max="50" step="1" inputmode="numeric">
-        <label for="tone">Banter tone</label>
-        <select id="tone"></select>
+        <label for="tone-white">White banter tone</label>
+        <select id="tone-white"></select>
+        <label for="tone-black">Black banter tone</label>
+        <select id="tone-black"></select>
         <label for="voice-white">White voice (spectator mode)</label>
         <select id="voice-white"></select>
         <label for="voice-black">Black voice (spectator mode)</label>
@@ -145,6 +147,8 @@
         <dl aria-label="Before you start">
           <dt>White</dt><dd id="pf-white">—</dd>
           <dt>Black</dt><dd id="pf-black">—</dd>
+          <dt>White tone</dt><dd id="pf-tone-white">—</dd>
+          <dt>Black tone</dt><dd id="pf-tone-black">—</dd>
           <dt>Move limit</dt><dd id="pf-moves"></dd>
           <dt>Max requests</dt><dd id="pf-requests"></dd>
           <dt>Worst-case cost</dt><dd id="pf-cost">Click a model field to load prices.</dd>
@@ -643,6 +647,8 @@ function preflight() {
   const w = $("white").value.trim(), b = $("black").value.trim();
   $("pf-white").textContent = w || "—";
   $("pf-black").textContent = b || "—";
+  $("pf-tone-white").textContent = $("tone-white").selectedOptions[0]?.textContent || "—";
+  $("pf-tone-black").textContent = $("tone-black").selectedOptions[0]?.textContent || "—";
   const n = movesOrDefault(), maxRequests = n * 4, perSide = maxRequests / 2;
   $("pf-moves").textContent = fullMoves() ? `${n} full moves · ${CFG.positions[$("start-pos").value].label}` : `Enter 1 to ${CFG.max_full_moves}.`;
   $("pf-requests").textContent = `${maxRequests} (one attempt + one retry per turn)`;
@@ -778,11 +784,12 @@ function attachCombo(input) {
   });
 }
 
-async function beginMatch(white, black, tone, moves, startPos, voiceWhite, voiceBlack) {
+async function beginMatch(white, black, toneWhite, toneBlack, moves, startPos, voiceWhite, voiceBlack) {
   $("white").value = white; $("black").value = black;
+  $("tone-white").value = toneWhite; $("tone-black").value = toneBlack;
   sample = null; hold = false; resetVote(); $("export-note").textContent = "";
   try {
-    game = await api("POST", "/api/match", { white, black, tone, full_moves: moves, start: startPos,
+    game = await api("POST", "/api/match", { white, black, tone: toneWhite, tone_white: toneWhite, tone_black: toneBlack, full_moves: moves, start: startPos,
                                          voice_white: voiceWhite, voice_black: voiceBlack });
   } catch (e) { $("setup-err").textContent = e.message; return; }
   $("setup").open = false; render(); $("pause").focus(); loop();
@@ -794,13 +801,13 @@ $("start").onclick = async () => {
     $($("white").value.trim() ? "black" : "white").focus(); return;
   }
   if (!fullMoves()) { $("setup").open = true; $("setup-err").textContent = `Move limit must be 1 to ${CFG.max_full_moves} full moves.`; $("moves").focus(); return; }
-  await beginMatch($("white").value.trim(), $("black").value.trim(), $("tone").value, fullMoves(), $("start-pos").value,
+  await beginMatch($("white").value.trim(), $("black").value.trim(), $("tone-white").value, $("tone-black").value, fullMoves(), $("start-pos").value,
                    $("voice-white").value, $("voice-black").value);
 };
 $("rematch").onclick = async () => {
   if (!game || game.status !== "over") return;
   stopSpeech();
-  await beginMatch(game.black, game.white, game.tone, game.full_moves, game.start || "midgame",
+  await beginMatch(game.black, game.white, game.black_tone || game.tone, game.white_tone || game.tone, game.full_moves, game.start || "midgame",
                    game.voices.Black, game.voices.White);
 };
 
@@ -860,7 +867,18 @@ $("clip").onclick = () => { exportClip(); };
 $("card").onclick = () => { exportCard(); };
 
 for (const id of ["white", "black"]) attachCombo($(id));
-$("tone").replaceChildren(...Object.keys(CFG.tones).map(k => Object.assign(el("option"), { value: k, textContent: { playful: "Playful (PG)", sharp: "Sharp (PG-13)", own: "Model's own voice" }[k] || k })));
+const TONE_LABELS = { playful: "Playful (PG funny)", sharp: "Sharp (PG-13 roast)", own: "Model's own voice",
+  coach: "Coach (funny chess lessons)", grandmaster: "Grandmaster (strategy wit)", warroom: "War-room general",
+  commentator: "Sports commentator", rival: "Sibling rival", poet: "Poet (board imagery)", villain: "Movie villain",
+  pirate: "Pirate captain", cowboy: "Cowboy gunslinger", noir: "Noir detective", naturalist: "Nature narrator",
+  lawyer: "Courtroom lawyer", chef: "Fried Liver chef", trailer: "Movie trailer voice", philosopher: "Stoic philosopher" };
+function fillTones(id) {
+  const sel = $(id), saved = localStorage.getItem(id);
+  sel.replaceChildren(...Object.keys(CFG.tones).map(k => Object.assign(el("option"), { value: k, textContent: TONE_LABELS[k] || k })));
+  sel.value = CFG.tones[saved] ? saved : "playful";
+  sel.onchange = () => { localStorage.setItem(id, sel.value); preflight(); };
+}
+fillTones("tone-white"); fillTones("tone-black");
 $("start-pos").replaceChildren(...Object.entries(CFG.positions).map(([k, p]) => Object.assign(el("option"), { value: k, textContent: p.label })));
 $("start-pos").value = CFG.positions[localStorage.getItem("start-pos")] ? localStorage.getItem("start-pos") : "midgame";
 $("start-pos").onchange = () => { localStorage.setItem("start-pos", $("start-pos").value); preflight(); if (!game && !sample) render(); };
