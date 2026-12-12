@@ -93,6 +93,7 @@ def sample() -> list[dict]:
 
 @app.post("/api/match", dependencies=[Depends(guard)])
 def create(white: str = Body(...), black: str = Body(...), tone: str = Body("playful"),
+           tone_white: str | None = Body(None), tone_black: str | None = Body(None),
            voice_white: str = Body("vincent"), voice_black: str = Body("nadine"),
            full_moves: int = Body(m.FULL_MOVES), start: str = Body("midgame")) -> dict:
     if not live_ready():
@@ -101,7 +102,7 @@ def create(white: str = Body(...), black: str = Body(...), tone: str = Body("pla
     for side, model_id in (("White", white), ("Black", black)):
         if model_id not in catalog:
             raise HTTPException(400, f"{side} model {model_id!r} is not in the loaded model list.")
-    if tone not in m.TONES:
+    if tone not in m.TONES or (tone_white or tone) not in m.TONES or (tone_black or tone) not in m.TONES:
         raise HTTPException(400, "unknown tone")
     if not 1 <= full_moves <= m.MAX_FULL_MOVES:
         raise HTTPException(400, f"move limit must be 1 to {m.MAX_FULL_MOVES} full moves")
@@ -109,7 +110,8 @@ def create(white: str = Body(...), black: str = Body(...), tone: str = Body("pla
         raise HTTPException(400, "unknown start position")
     if voice_white not in openrouter.TTS_VOICES or voice_black not in openrouter.TTS_VOICES:
         raise HTTPException(400, "unknown voice")
-    new = m.Match(white=white, black=black, tone=tone, voices={"White": voice_white, "Black": voice_black},
+    new = m.Match(white=white, black=black, tone=tone, white_tone=tone_white or tone, black_tone=tone_black or tone,
+                  voices={"White": voice_white, "Black": voice_black},
                   full_moves=full_moves, start=start, board=chess.Board(m.POSITIONS[start][1]))
     new.log(f"Live match: {white} (White) vs {black} (Black). Start: {m.POSITIONS[start][0]}. {full_moves} full moves, up to {new.max_requests} requests.")
     app.state.matches = {new.id: new}  # ponytail: one live match at a time; no persistence in v1

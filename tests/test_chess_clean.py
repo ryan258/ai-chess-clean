@@ -351,3 +351,43 @@ def test_accepted_line_carries_stamp_position_and_capture_points(client):
     assert line["stamp"] == "CAUGHT" and "queen" in line["reason"]
     assert line["points"] == 1 and line["fen"] != m.START_FEN
     assert all(s["stamp"] in {"TRUE", "CAUGHT", "UNCHECKED"} and s["fen"] for s in client.get("/api/sample").json())
+
+
+def test_tone_library_is_wide_and_valid():
+    assert len(m.TONES) >= 18
+    assert {"playful", "coach", "grandmaster", "pirate", "chef"} <= set(m.TONES)
+    assert "plan" in m.TONES["coach"] and "weak squares" in m.TONES["grandmaster"]
+
+
+def test_strategy_brief_names_threats_shots_and_center_claims():
+    brief = m.strategy_brief(chess.Board(m.START_FEN))
+    assert "knight on g5" in brief and "hanging for you" in brief
+    assert "Bxd5 (knight)" in brief and "Nxf7 (pawn)" in brief
+    board = chess.Board()
+    board.push_san("e4")
+    assert "claims the center" in m.strategy_brief(board)
+    assert "no capture or check available" in m.strategy_brief(board)
+
+
+def test_prompt_demands_funny_educational_strategy_aimed_lines():
+    msgs = m.build_messages(chess.Board(m.START_FEN), [], None, "grandmaster", "x/y", None)
+    text = "".join(x["content"] for x in msgs)
+    assert "Strategy brief:" in text
+    assert "hilarious" in text and "chess educational" in text and "one true chess idea" in text
+
+
+def test_each_side_gets_its_own_tone(client):
+    script = Script([reply("Nxf7"), reply("Kxf7")])
+    server.app.state.provider = script
+    r = client.post("/api/match", json={"white": "a/white", "black": "b/black",
+                                        "tone_white": "pirate", "tone_black": "coach"})
+    assert r.status_code == 200, r.text
+    g = play(client, r.json()).json()
+    g = play(client, g).json()
+    assert (g["white_tone"], g["black_tone"]) == ("pirate", "coach")
+    assert "Pirate captain" in script.calls[0][1][0]["content"]
+    assert "Warm coach" in script.calls[1][1][0]["content"]
+    lines = [e for e in g["transcript"] if e["kind"] == "line"]
+    assert [e["tone"] for e in lines] == ["pirate", "coach"]
+    assert client.post("/api/match", json={"white": "a/white", "black": "b/black",
+                                           "tone_black": "nope"}).status_code == 400
