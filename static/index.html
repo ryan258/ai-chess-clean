@@ -9,47 +9,58 @@
     --bg: #14120f; --panel: #1f1c17; --line: #3a342b; --ink: #f2ebdd; --muted: #a89f8e;
     --light: #e9d8b4; --dark: #a7774f; --accent: #e8b04a; --bad: #f08a7a;
     --w-bubble: #f3ead7; --w-ink: #1d1912; --b-bubble: #27313d; --b-ink: #e6eef7; --b-edge: #8fb3d9;
-    --hi: rgba(232, 176, 74, .55);
+    --hi: rgba(232, 176, 74, .38); --ring: #14120f; --hard: rgba(0, 0, 0, .55);
   }
   * { box-sizing: border-box; }
-  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.45 ui-sans-serif, system-ui, -apple-system, sans-serif; }
-  header { padding: 16px 24px 4px; display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
-  h1 { margin: 0; font: 700 22px/1 ui-serif, Georgia, serif; }
-  header p { margin: 0; color: var(--muted); }
+  body { margin: 0; background-color: var(--bg); background-image: radial-gradient(1100px 560px at 18% -12%, rgba(232, 176, 74, .14), rgba(232, 176, 74, 0) 60%); color: var(--ink); font: 15px/1.45 ui-sans-serif, system-ui, -apple-system, sans-serif; }
+  header { padding: 22px 24px 14px; border-bottom: 3px solid var(--line); display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+  h1 { margin: 0; font: 900 clamp(26px, 4vw, 38px)/1 ui-sans-serif, system-ui, -apple-system, sans-serif; letter-spacing: .01em; text-transform: uppercase; box-shadow: inset 0 -7px 0 var(--accent); padding-bottom: 2px; }
+  header p { margin: 0; color: var(--muted); font-size: 16px; font-weight: 600; max-width: 560px; }
   main { display: grid; grid-template-columns: minmax(280px, 440px) minmax(340px, 1fr); gap: 24px; padding: 12px 24px 32px; align-items: start; }
   @media (max-width: 860px) { main { grid-template-columns: 1fr; } }
 
   /* Board: fixed 8x8 grid of equal squares, whatever the pieces. */
-  #turn { font-weight: 600; min-height: 1.5em; margin: 0 0 8px; }
+  #turn { font-weight: 800; letter-spacing: .04em; text-transform: uppercase; min-height: 1.5em; margin: 0 0 8px; }
   #turn.mode-sample::before { content: "SAMPLE REPLAY · NOT LIVE — "; color: var(--accent); }
-  #board { display: grid; grid-template-columns: repeat(8, 1fr); grid-template-rows: repeat(8, 1fr); aspect-ratio: 1; width: 100%; border: 3px solid var(--line); border-radius: 4px; overflow: hidden; }
+  #board { display: grid; grid-template-columns: repeat(8, 1fr); grid-template-rows: repeat(8, 1fr); aspect-ratio: 1; width: 100%; border: 6px solid var(--ink); outline: 2px solid #000; box-shadow: 8px 8px 0 var(--hard); border-radius: 2px; overflow: hidden; }
   .sq { min-width: 0; min-height: 0; display: grid; place-items: center; position: relative; user-select: none; font-size: clamp(18px, 4.2vw, 40px); line-height: 1; }
   .sq.l { background: var(--light); } .sq.d { background: var(--dark); }
-  .sq.hi::after { content: ""; position: absolute; inset: 0; background: var(--hi); mix-blend-mode: multiply; }
-  .pw { color: #fff; text-shadow: 0 0 2px #000, 0 1px 2px #000; position: relative; z-index: 1; }
-  .pb { color: #1a1a1a; text-shadow: 0 0 2px #fff8; position: relative; z-index: 1; }
-  .rank, .file { position: absolute; font-size: 10px; color: #0009; }
+  .sq.hi::after { content: ""; position: absolute; inset: 0; background: var(--hi); box-shadow: inset 0 0 0 3px var(--ring), inset 0 0 0 6px var(--accent); }
+  .pw { color: #fff; text-shadow: 3px 3px 0 rgba(20, 18, 15, .85); position: relative; z-index: 1; }
+  .pb { color: #1a1a1a; text-shadow: 3px 3px 0 rgba(255, 255, 255, .45); position: relative; z-index: 1; }
+  .rank, .file { position: absolute; font-size: 11px; font-weight: 800; color: #0009; }
   .rank { left: 3px; top: 2px; } .file { right: 3px; bottom: 1px; }
+  .board-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+  #live-board { font-size: 11px; padding: 6px 10px; flex: none; }
+  .captured { display: flex; flex-direction: column; gap: 3px; margin: 0 0 10px; padding: 8px 10px; border: 2px solid var(--line); border-radius: 3px; box-shadow: 4px 4px 0 var(--hard); background: var(--panel); }
+  .cap-group { display: flex; align-items: center; gap: 8px; min-height: 1.5em; }
+  .cap-label { font-size: 11px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); min-width: 122px; }
+  .cap-pieces { font-size: 20px; line-height: 1.2; letter-spacing: 2px; }
+  .capw { color: var(--ink); text-shadow: 2px 2px 0 #000; }
+  .capb { color: var(--b-edge); text-shadow: 2px 2px 0 #000; }
+  .cap-none { font-size: 13px; font-style: italic; color: var(--muted); letter-spacing: 0; }
+  .cap-score { font-weight: 800; color: var(--accent); }
 
   .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
   #controls { margin-top: 12px; }
-  button { font: inherit; font-weight: 600; padding: 8px 14px; border-radius: 4px; border: 1px solid var(--line); background: #2b2720; color: var(--ink); cursor: pointer; }
-  button.primary { background: var(--accent); color: #1a1408; border-color: var(--accent); }
+  button { font: inherit; font-size: 13px; font-weight: 800; letter-spacing: .05em; text-transform: uppercase; padding: 9px 14px; border-radius: 3px; border: 2px solid var(--line); background: #2b2720; color: var(--ink); cursor: pointer; }
+  button.primary { background: var(--accent); color: #1a1408; border-color: #1a1408; box-shadow: 4px 4px 0 #000; }
+  button.primary:active:not(:disabled) { transform: translate(2px, 2px); box-shadow: 2px 2px 0 #000; }
   button:disabled { opacity: .4; cursor: not-allowed; }
-  button[aria-pressed="true"] { background: #3d3220; border-color: var(--accent); color: var(--accent); }
+  button[aria-pressed="true"] { background: #3d3220; border-color: var(--accent); color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
   :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
   .note { color: var(--muted); font-size: 13px; margin: 8px 0 0; }
   .err { color: var(--bad); }
 
-  .card { background: var(--panel); border: 1px solid var(--line); border-radius: 6px; margin-bottom: 14px; }
-  h2 { margin: 0; font-size: 12px; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
+  .card { background: var(--panel); border: 2px solid var(--line); border-radius: 3px; box-shadow: 6px 6px 0 var(--hard); margin-bottom: 14px; }
+  h2 { margin: 0; font-size: 12px; font-weight: 800; text-transform: uppercase; letter-spacing: .08em; color: var(--muted); }
 
   /* Match setup: closed accordion; the summary line is the preflight. */
   #setup > summary { list-style: none; cursor: pointer; padding: 12px 16px; display: flex; gap: 12px; align-items: baseline; flex-wrap: wrap; }
   #setup > summary::-webkit-details-marker { display: none; }
   #setup > summary::before { content: "▸"; color: var(--muted); transition: transform .15s; }
   #setup[open] > summary::before { transform: rotate(90deg); }
-  #setup-summary { color: var(--ink); font-size: 14px; }
+  #setup-summary { color: var(--ink); font-size: 14px; font-weight: 700; }
   .setup-body { padding: 0 16px 14px; border-top: 1px solid var(--line); }
   .combo { position: relative; }
   .combo-list { position: absolute; z-index: 10; left: 0; right: 0; top: calc(100% + 2px); max-height: 280px; overflow-y: auto; margin: 0; padding: 4px 0; list-style: none; background: var(--panel); border: 1px solid var(--accent); border-radius: 4px; box-shadow: 0 8px 24px #000a; }
@@ -58,24 +69,35 @@
   .combo-list .price { color: var(--muted); font-size: 12px; white-space: nowrap; }
   .combo-list .none { color: var(--muted); font-style: italic; cursor: default; }
   label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 3px; }
-  input, select { width: 100%; padding: 8px 10px; background: var(--bg); color: var(--ink); border: 1px solid var(--line); border-radius: 4px; font: inherit; }
+  input, select { width: 100%; padding: 8px 10px; background: var(--bg); color: var(--ink); border: 2px solid var(--line); border-radius: 3px; font: inherit; }
+  .prompt-fold { margin-top: 6px; border: 1px solid var(--line); border-radius: 3px; background: var(--bg); }
+  .prompt-fold > summary { list-style: none; cursor: pointer; padding: 7px 10px; font-size: 12px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+  .prompt-fold > summary::-webkit-details-marker { display: none; }
+  .prompt-fold > summary::before { content: "▸"; margin-right: 6px; transition: transform .15s; display: inline-block; }
+  .prompt-fold[open] > summary::before { transform: rotate(90deg); }
+  .prompt-fold textarea { width: 100%; min-height: 88px; resize: vertical; padding: 9px 10px; border: 0; border-top: 1px solid var(--line); border-radius: 0; background: transparent; color: var(--ink); font: 13px/1.45 ui-sans-serif, system-ui, -apple-system, sans-serif; }
+  .prompt-fold button { font-size: 11px; padding: 5px 9px; margin: 0 8px 8px; }
   dl { display: grid; grid-template-columns: auto 1fr; gap: 4px 12px; margin: 12px 0 0; font-size: 14px; }
   dt { color: var(--muted); } dd { margin: 0; overflow-wrap: anywhere; }
 
   /* The banter feed is the main stage. */
   #feed-card { padding: 14px 16px; }
   #transcript { list-style: none; margin: 12px 0 0; padding: 0; max-height: min(64vh, 720px); overflow-y: auto; display: flex; flex-direction: column; gap: 12px; }
-  .bubble { max-width: 86%; padding: 10px 14px 9px; border-radius: 14px; }
-  .bubble.White { align-self: flex-start; background: var(--w-bubble); color: var(--w-ink); border-bottom-left-radius: 3px; }
-  .bubble.Black { align-self: flex-end; background: var(--b-bubble); color: var(--b-ink); border: 1px solid var(--b-edge); border-bottom-right-radius: 3px; }
-  .bubble .who { font-size: 12px; font-weight: 700; opacity: .75; }
-  .bubble .san { font-family: ui-monospace, Menlo, monospace; margin-left: 6px; padding: 0 5px; border-radius: 3px; background: #0001; }
+  .bubble { max-width: 86%; padding: 10px 14px 9px; border-radius: 12px; cursor: pointer; }
+  .bubble.viewed { outline: 3px solid var(--accent); outline-offset: 2px; }
+  .bubble.White { align-self: flex-start; background: var(--w-bubble); color: var(--w-ink); border: 2px solid var(--w-ink); border-bottom-left-radius: 3px; }
+  .bubble.Black { align-self: flex-end; background: var(--b-bubble); color: var(--b-ink); border: 2px solid var(--b-edge); border-bottom-right-radius: 3px; }
+  .bubble.latest { border-width: 3px; box-shadow: 5px 5px 0 #000; animation: poster-in .18s ease-out; }
+  @keyframes poster-in { from { transform: translateY(8px); } }
+  @media (prefers-reduced-motion: reduce) { .bubble.latest { animation: none; } button.primary:active:not(:disabled) { transform: none; } }
+  .bubble .who { font-size: 12px; font-weight: 800; letter-spacing: .06em; text-transform: uppercase; opacity: .85; }
+  .bubble .san { font-family: ui-monospace, Menlo, monospace; margin-left: 6px; padding: 1px 6px; border: 1px solid rgba(0, 0, 0, .25); border-radius: 3px; background: #0001; }
   .bubble.Black .san { background: #fff1; }
-  .bubble .say { display: block; margin-top: 3px; font: 16px/1.4 ui-serif, Georgia, serif; }
-  .bubble.latest .say { font-size: 21px; }
-  .bubble .fact { display: block; margin-top: 6px; font-size: 12.5px; opacity: .78; }
-  .bubble .fact::before { content: "What happened: "; font-weight: 700; }
-  .stamp { display: inline-block; margin-top: 6px; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 700; letter-spacing: .04em; background: #0002; }
+  .bubble .say { display: block; margin-top: 3px; font: 600 16px/1.4 ui-serif, Georgia, serif; }
+  .bubble.latest .say { font-size: 23px; font-weight: 700; }
+  .bubble .fact { display: block; margin-top: 6px; font-size: 13px; font-weight: 600; opacity: .92; }
+  .bubble .fact::before { content: "What happened: "; font-weight: 800; }
+  .stamp { display: inline-block; margin-top: 6px; padding: 3px 10px; border: 1px solid rgba(0, 0, 0, .35); border-radius: 999px; font-size: 12px; font-weight: 800; letter-spacing: .06em; background: #0002; }
   .stamp.TRUE { background: #2e7d46; color: #fff; }
   .stamp.CAUGHT { background: #b3261e; color: #fff; }
   .stamp.UNCHECKED { background: #0002; opacity: .75; }
@@ -84,13 +106,16 @@
   #transcript .typing { align-self: flex-start; color: var(--muted); font-style: italic; font-size: 14px; }
   #transcript .typing.Black { align-self: flex-end; }
   .empty { color: var(--muted); font-style: italic; text-align: center; padding: 28px 0; }
+  .commentary { align-self: stretch; max-width: 100%; display: flex; gap: 10px; align-items: baseline; padding: 9px 12px; border: 2px solid var(--line); border-left: 6px solid var(--accent); border-radius: 3px; box-shadow: 4px 4px 0 var(--hard); background: #171410; }
+  .commentary .comm-label { flex: none; font-size: 11px; font-weight: 900; letter-spacing: .08em; text-transform: uppercase; color: var(--accent); }
+  .commentary .comm-text { font-size: 14.5px; line-height: 1.4; }
 
   #result { padding: 14px 16px; }
-  #result-text { font: 700 20px/1.3 ui-serif, Georgia, serif; margin: 6px 0 0; }
+  #result-text { font: 800 26px/1.2 ui-sans-serif, system-ui, -apple-system, sans-serif; letter-spacing: .01em; text-transform: uppercase; margin: 6px 0 0; }
   fieldset { border: 0; padding: 0; margin: 10px 0 0; display: flex; gap: 14px; flex-wrap: wrap; }
   legend { font-size: 13px; color: var(--muted); margin-bottom: 6px; }
   fieldset label { display: inline-flex; gap: 6px; align-items: center; margin: 0; color: var(--ink); font-size: 15px; }
-  fieldset input { width: auto; }
+  fieldset input { width: auto; accent-color: var(--accent); }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -101,7 +126,14 @@
 </header>
 <main>
   <div>
-    <p id="turn" role="status" aria-live="polite">Ready.</p>
+    <div class="board-head">
+      <p id="turn" role="status" aria-live="polite">Ready.</p>
+      <button id="live-board" type="button" hidden>Back to live</button>
+    </div>
+    <div id="captured" class="captured" aria-label="Captured pieces">
+      <div class="cap-group"><span class="cap-label">White captured</span><span id="cap-white" class="cap-pieces"></span><span id="cap-white-score" class="cap-score"></span></div>
+      <div class="cap-group"><span class="cap-label">Black captured</span><span id="cap-black" class="cap-pieces"></span><span id="cap-black-score" class="cap-score"></span></div>
+    </div>
     <div id="board" role="img" aria-label="Chessboard"></div>
     <div id="controls" class="row" aria-label="Match controls">
       <button id="start" type="button" class="primary">Start live match</button>
@@ -132,21 +164,54 @@
           <input id="black" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="black-list" placeholder="Type to search, e.g. deepseek flash" autocomplete="off" spellcheck="false">
           <ul id="black-list" class="combo-list" role="listbox" aria-label="Black model matches" hidden></ul>
         </div>
+        <label for="commentator">Commentator model (optional)</label>
+        <div class="combo">
+          <input id="commentator" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="commentator-list" placeholder="Optional broadcaster, e.g. haiku" autocomplete="off" spellcheck="false">
+          <ul id="commentator-list" class="combo-list" role="listbox" aria-label="Commentator model matches" hidden></ul>
+        </div>
+        <p class="note">Blank uses engine broadcast templates with no extra AI call.</p>
+        <label for="commentator-tone">Commentator personality</label>
+        <select id="commentator-tone"></select>
+        <label for="commentator-mode">Commentator mode</label>
+        <select id="commentator-mode">
+          <option value="every">Every move</option>
+          <option value="big">Big moments only</option>
+          <option value="quiet">Quiet moves only</option>
+          <option value="off">Off</option>
+        </select>
+        <details class="prompt-fold">
+          <summary>Commentator instructions</summary>
+          <textarea id="commentator-text" rows="10" spellcheck="false" aria-label="Commentator instructions"></textarea>
+          <button id="reset-commentator" type="button">Restore default</button>
+        </details>
         <label for="start-pos">Start position</label>
         <select id="start-pos"></select>
         <label for="moves">Move limit (full moves, 1–50)</label>
         <input id="moves" type="number" min="1" max="50" step="1" inputmode="numeric">
         <label for="tone-white">White banter tone</label>
         <select id="tone-white"></select>
+        <details class="prompt-fold">
+          <summary>White character instructions</summary>
+          <textarea id="tone-white-text" rows="5" spellcheck="false" aria-label="White character instructions"></textarea>
+          <button id="reset-tone-white" type="button">Restore default</button>
+        </details>
         <label for="tone-black">Black banter tone</label>
         <select id="tone-black"></select>
+        <details class="prompt-fold">
+          <summary>Black character instructions</summary>
+          <textarea id="tone-black-text" rows="5" spellcheck="false" aria-label="Black character instructions"></textarea>
+          <button id="reset-tone-black" type="button">Restore default</button>
+        </details>
         <label for="voice-white">White voice (spectator mode)</label>
         <select id="voice-white"></select>
         <label for="voice-black">Black voice (spectator mode)</label>
         <select id="voice-black"></select>
+        <label for="voice-commentator">Commentator voice (spectator mode)</label>
+        <select id="voice-commentator"></select>
         <dl aria-label="Before you start">
           <dt>White</dt><dd id="pf-white">—</dd>
           <dt>Black</dt><dd id="pf-black">—</dd>
+          <dt>Commentator</dt><dd id="pf-commentator">Engine templates</dd>
           <dt>White tone</dt><dd id="pf-tone-white">—</dd>
           <dt>Black tone</dt><dd id="pf-tone-black">—</dd>
           <dt>Move limit</dt><dd id="pf-moves"></dd>
@@ -159,6 +224,7 @@
 
     <section id="feed-card" class="card" aria-labelledby="tx-h">
       <h2 id="tx-h">Trash talk</h2>
+      <p class="note">Click a line to see that move and the board at that moment. Click it again to return to live.</p>
       <ol id="transcript" aria-live="polite"></ol>
     </section>
 
@@ -166,6 +232,13 @@
       <h2 id="res-h">Result</h2>
       <p id="result-text"></p>
       <p id="moment" class="note" aria-live="polite"></p>
+      <div id="continue-row" class="row" style="margin-top:10px" hidden>
+        <span class="note" style="margin:0">Continue for</span>
+        <input id="extra-moves" type="number" min="1" max="25" step="1" value="6" inputmode="numeric" style="width:84px" aria-label="Extra full moves">
+        <span class="note" style="margin:0">more full moves</span>
+        <button id="continue-match" type="button" class="primary">Continue match</button>
+        <span id="continue-note" class="note" style="margin:0" role="alert"></span>
+      </div>
       <fieldset>
         <legend>Who won the banter? (Optional here. It never changes the chess result. Exported clips and cards ask viewers to vote in the comments.)</legend>
         <label><input type="radio" name="vote" value="white"> White</label>
@@ -208,6 +281,7 @@ function payoffOf(entries) { // the decisive moment: biggest capture, then mate,
 }
 let catalog = {};            // id -> {prompt, completion}
 let game = null;             // live match view from the server
+let viewIdx = null; // transcript index shown on the board, or null for live
 let sample = null;           // {steps, i, status, transcript, result}
 let looping = false;
 
@@ -222,10 +296,10 @@ const movesOrDefault = () => fullMoves() || CFG.full_moves;
 let currentAudio = null, speechEpoch = 0;
 
 function fillVoices() {
-  ["white", "black"].forEach((side, i) => {
+  [["white", CFG.voices[0]], ["black", CFG.voices[1]], ["commentator", "gareth"]].forEach(([side, fallback]) => {
     const sel = $("voice-" + side), saved = localStorage.getItem("hg-voice-" + side);
     sel.replaceChildren(...CFG.voices.map(v => Object.assign(el("option"), { value: v, textContent: v[0].toUpperCase() + v.slice(1) })));
-    sel.value = CFG.voices.includes(saved) ? saved : CFG.voices[i];
+    sel.value = CFG.voices.includes(saved) ? saved : (CFG.voices.includes(fallback) ? fallback : CFG.voices[0]);
   });
 }
 
@@ -233,8 +307,8 @@ function browserSpeak(text, side) {
   if (!synth) return Promise.resolve();
   return new Promise(done => {
     const u = new SpeechSynthesisUtterance(text);
-    u.pitch = side === "White" ? 1.15 : 0.8;   // same system voice, pitched apart per side
-    u.rate = 1.05;
+    u.pitch = side === "White" ? 1.15 : side === "Black" ? 0.8 : 1.0;   // same system voice, pitched apart per role
+    u.rate = side === "Commentator" ? 1.12 : 1.05;
     let finished = false;
     const end = () => { if (!finished) { finished = true; done(); } };
     u.onend = u.onerror = end;
@@ -255,22 +329,38 @@ function playWav(blob) {
   });
 }
 
+async function speakLiveAudio(path, note, epoch) {
+  try {
+    const res = await fetch(path, { method: "POST", headers: { "X-Token": CFG.token } });
+    if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || `HTTP ${res.status}`);
+    const blob = await res.blob();
+    if (epoch !== speechEpoch || !spectator) return false;   // paused, stopped, or muted while fetching
+    await playWav(blob);
+    return true;
+  } catch (e) {
+    if (epoch !== speechEpoch) return false;
+    $("setup-err").textContent = `${e.message} ${note}`;
+    return false;
+  }
+}
+
 async function speakLine(entry, index) {
   if (!spectator || entry.kind !== "line") return;
   const epoch = speechEpoch;
   if (game && index != null) {
-    try {
-      const res = await fetch(`/api/match/${game.id}/speak/${index}`, { method: "POST", headers: { "X-Token": CFG.token } });
-      if (!res.ok) throw new Error((await res.json().catch(() => ({}))).detail || `HTTP ${res.status}`);
-      const blob = await res.blob();
-      if (epoch !== speechEpoch || !spectator) return;   // paused, stopped, or muted while fetching
-      return await playWav(blob);
-    } catch (e) {
-      if (epoch !== speechEpoch) return;
-      $("setup-err").textContent = `${e.message} Using the browser voice for this line.`;
+    const playerOk = await speakLiveAudio(`/api/match/${game.id}/speak/${index}`,
+                                          "Using the browser voice for this line.", epoch);
+    if (epoch !== speechEpoch || !spectator) return;
+    if (!playerOk) await browserSpeak(entry.text, entry.color);
+    if (entry.commentary && epoch === speechEpoch && spectator) {
+      const commOk = await speakLiveAudio(`/api/match/${game.id}/commentary-speak/${index}`,
+                                          "Using the browser voice for commentary.", epoch);
+      if (!commOk && epoch === speechEpoch && spectator) await browserSpeak(entry.commentary, "Commentator");
     }
+    return;
   }
-  return browserSpeak(entry.text, entry.color);
+  await browserSpeak(entry.text, entry.color);
+  if (entry.commentary && epoch === speechEpoch && spectator) await browserSpeak(entry.commentary, "Commentator");
 }
 const stopSpeech = () => { speechEpoch++; if (synth) synth.cancel(); if (currentAudio) currentAudio.stop(); };
 
@@ -330,21 +420,28 @@ function drawBoardCanvas(ctx, fen, last, x, y, size) {
     ctx.fillStyle = (r + f) % 2 ? "#a7774f" : "#e9d8b4";
     ctx.fillRect(x + f * sq, y + r * sq, sq, sq);
     const name = "abcdefgh"[f] + (8 - r);
-    if (last && last.includes(name)) { ctx.fillStyle = "rgba(232,176,74,.55)"; ctx.fillRect(x + f * sq, y + r * sq, sq, sq); }
+    if (last && last.includes(name)) {
+      ctx.fillStyle = "rgba(232,176,74,.38)"; ctx.fillRect(x + f * sq, y + r * sq, sq, sq);
+      ctx.strokeStyle = "#14120f"; ctx.lineWidth = 5; ctx.strokeRect(x + f * sq + 2.5, y + r * sq + 2.5, sq - 5, sq - 5);
+      ctx.strokeStyle = "#e8b04a"; ctx.lineWidth = 3; ctx.strokeRect(x + f * sq + 7, y + r * sq + 7, sq - 14, sq - 14);
+    }
     if (f === 0 || r === 7) {
-      ctx.fillStyle = "rgba(0,0,0,.55)"; ctx.font = "11px ui-sans-serif, system-ui, sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "top";
+      ctx.fillStyle = "rgba(0,0,0,.55)"; ctx.font = "800 13px ui-sans-serif, system-ui, sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "top";
       if (f === 0) ctx.fillText(String(8 - r), x + f * sq + 3, y + r * sq + 2);
-      if (r === 7) ctx.fillText("abcdefgh"[f], x + f * sq + sq - 10, y + r * sq + sq - 13);
+      if (r === 7) ctx.fillText("abcdefgh"[f], x + f * sq + sq - 12, y + r * sq + sq - 16);
     }
     if (ch) {
       const white = ch === ch.toUpperCase();
       ctx.font = `${sq * 0.72}px ui-sans-serif, system-ui, sans-serif`;
       ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      ctx.fillStyle = white ? "rgba(20,18,15,.85)" : "rgba(255,255,255,.5)";
+      ctx.fillText(GLYPH[ch.toLowerCase()], x + f * sq + sq / 2 + 3, y + r * sq + sq / 2 + 5);
       if (white) { ctx.strokeStyle = "rgba(0,0,0,.85)"; ctx.lineWidth = 4; ctx.strokeText(GLYPH[ch.toLowerCase()], x + f * sq + sq / 2, y + r * sq + sq / 2 + 2); ctx.fillStyle = "#fff"; }
       else { ctx.strokeStyle = "rgba(255,255,255,.85)"; ctx.lineWidth = 4; ctx.strokeText(GLYPH[ch.toLowerCase()], x + f * sq + sq / 2, y + r * sq + sq / 2 + 2); ctx.fillStyle = "#141414"; }
       ctx.fillText(GLYPH[ch.toLowerCase()], x + f * sq + sq / 2, y + r * sq + sq / 2 + 2);
     }
   }
+  ctx.strokeStyle = "#f2ebdd"; ctx.lineWidth = 6; ctx.strokeRect(x + 3, y + 3, size - 6, size - 6);
   ctx.restore();
 }
 function stampColors(stamp) {
@@ -353,21 +450,23 @@ function stampColors(stamp) {
 function drawFrame(ctx, src, frame) {
   const W = 540, H = 960;
   ctx.fillStyle = "#14120f"; ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = "#e8b04a"; ctx.fillRect(0, 0, W, 10); ctx.fillRect(0, H - 10, W, 10);
   ctx.textAlign = "center"; ctx.textBaseline = "top";
-  ctx.fillStyle = "#f2ebdd"; ctx.font = "700 27px ui-sans-serif, system-ui, sans-serif";
+  ctx.fillStyle = "#f2ebdd"; ctx.font = "800 29px ui-sans-serif, system-ui, sans-serif";
   const title = wrapLines(ctx, `${src.whiteName} vs ${src.blackName}`, 500, 1)[0] || "";
   ctx.fillText(title, W / 2, 26);
   ctx.fillStyle = "#a89f8e"; ctx.font = "15px ui-sans-serif, system-ui, sans-serif";
   ctx.fillText(`AI Chess Clean · ${src.startLabel}${src.isSample ? " · sample replay" : ""}`, W / 2, 62);
+  ctx.fillStyle = "#e8b04a"; ctx.fillRect(W / 2 - 60, 88, 120, 5);
   const entry = frame.mode === "move" ? frame.item.entry : null;
   if (frame.mode === "hook") drawBoardCanvas(ctx, src.startFen, null, 45, 105, 450);
   else if (frame.mode === "move") drawBoardCanvas(ctx, entry.fen, entry.last_move, 45, 105, 450);
   else drawBoardCanvas(ctx, src.finalFen, src.finalLast, 45, 105, 450);
   const top = 585;
   if (frame.mode === "hook") {
-    ctx.fillStyle = "#f2ebdd"; ctx.font = "700 34px ui-serif, Georgia, serif";
+    ctx.fillStyle = "#f2ebdd"; ctx.font = "800 34px ui-serif, Georgia, serif";
     ctx.fillText("Two models. One sharp mid-game.", W / 2, top + 10);
-    ctx.font = "400 23px ui-serif, Georgia, serif"; ctx.fillStyle = "#e8dcc0";
+    ctx.font = "700 23px ui-serif, Georgia, serif"; ctx.fillStyle = "#e8dcc0";
     ctx.fillText("Who wins the chess?", W / 2, top + 70);
     ctx.fillText("Who wins the banter?", W / 2, top + 106);
     ctx.font = "16px ui-sans-serif, system-ui, sans-serif"; ctx.fillStyle = "#a89f8e";
@@ -376,27 +475,28 @@ function drawFrame(ctx, src, frame) {
   } else if (frame.mode === "move") {
     const isWhite = entry.color === "White";
     const bx = isWhite ? 24 : 92, bw = 424, bh = 300;
+    ctx.fillStyle = "#000"; rr(ctx, bx + 6, top + 6, bw, bh, 16); ctx.fill();
     ctx.fillStyle = isWhite ? "#f3ead7" : "#27313d";
     rr(ctx, bx, top, bw, bh, 16); ctx.fill();
-    if (!isWhite) { ctx.strokeStyle = "#8fb3d9"; ctx.lineWidth = 2; ctx.stroke(); }
+    ctx.strokeStyle = isWhite ? "#1d1912" : "#8fb3d9"; ctx.lineWidth = isWhite ? 2 : 3; ctx.stroke();
     const ink = isWhite ? "#1d1912" : "#e6eef7", muted = isWhite ? "rgba(29,25,18,.72)" : "rgba(230,238,247,.72)";
     ctx.textAlign = "left";
     const name = entry.model ? (entry.model === src.whiteId ? src.whiteName : entry.model === src.blackId ? src.blackName : shortName(entry.model)) : entry.color;
-    ctx.fillStyle = ink; ctx.font = "700 16px ui-sans-serif, system-ui, sans-serif";
+    ctx.fillStyle = ink; ctx.font = "800 16px ui-sans-serif, system-ui, sans-serif";
     ctx.fillText(`${entry.color} · ${name}  ${entry.san}`, bx + 20, top + 18);
     if (entry.stamp) {
       const label = entry.stamp === "CAUGHT" ? "CAUGHT LYING" : entry.stamp;
-      ctx.font = "700 13px ui-sans-serif, system-ui, sans-serif";
-      const tw = ctx.measureText(label).width + 20;
+      ctx.font = "800 13px ui-sans-serif, system-ui, sans-serif";
+      const tw = ctx.measureText(label).width + 24;
       ctx.fillStyle = stampColors(entry.stamp);
-      rr(ctx, bx + bw - tw - 14, top + 14, tw, 24, 12); ctx.fill();
-      ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.fillText(label, bx + bw - tw / 2 - 14, top + 19);
+      rr(ctx, bx + bw - tw - 14, top + 13, tw, 28, 14); ctx.fill();
+      ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.fillText(label, bx + bw - tw / 2 - 14, top + 20);
       ctx.textAlign = "left";
     }
-    ctx.fillStyle = ink; ctx.font = "400 27px ui-serif, Georgia, serif";
+    ctx.fillStyle = ink; ctx.font = "700 28px ui-serif, Georgia, serif";
     let yy = top + 58;
     for (const l of wrapLines(ctx, entry.text, bw - 40, 4)) { ctx.fillText(l, bx + 20, yy); yy += 34; }
-    ctx.fillStyle = muted; ctx.font = "16px ui-sans-serif, system-ui, sans-serif";
+    ctx.fillStyle = muted; ctx.font = "600 16px ui-sans-serif, system-ui, sans-serif";
     yy += 6;
     for (const l of wrapLines(ctx, "What happened: " + (entry.fact || ""), bw - 40, 3)) { ctx.fillText(l, bx + 20, yy); yy += 21; }
     if (entry.stamp === "CAUGHT" && entry.reason) {
@@ -407,20 +507,20 @@ function drawFrame(ctx, src, frame) {
     ctx.fillText("Vote banter at the end", W / 2, top + bh + 14);
   } else {
     const pick = payoffOf(src.lines.map(l => l.entry));
-    ctx.fillStyle = "#f2ebdd"; ctx.font = "700 32px ui-serif, Georgia, serif";
+    ctx.fillStyle = "#f2ebdd"; ctx.font = "800 32px ui-sans-serif, system-ui, sans-serif";
     let yy = top + 6;
     for (const l of wrapLines(ctx, src.resultText || "Match over", 480, 2)) { ctx.fillText(l, W / 2, yy); yy += 40; }
     if (pick) {
-      ctx.fillStyle = "#e8b04a"; ctx.font = "700 16px ui-sans-serif, system-ui, sans-serif";
+      ctx.fillStyle = "#e8b04a"; ctx.font = "800 16px ui-sans-serif, system-ui, sans-serif";
       ctx.fillText("Moment of the match", W / 2, yy + 8); yy += 38;
-      ctx.fillStyle = "#f2ebdd"; ctx.font = "italic 400 23px ui-serif, Georgia, serif";
+      ctx.fillStyle = "#f2ebdd"; ctx.font = "italic 600 23px ui-serif, Georgia, serif";
       for (const l of wrapLines(ctx, `“${pick.text}”`, 470, 3)) { ctx.fillText(l, W / 2, yy); yy += 30; }
       ctx.font = "15px ui-sans-serif, system-ui, sans-serif"; ctx.fillStyle = pick.stamp === "CAUGHT" ? "#f08a7a" : "#a89f8e";
       ctx.fillText(`${pick.color} ${pick.san}${pick.stamp ? " · " + (pick.stamp === "CAUGHT" ? "CAUGHT LYING" : pick.stamp) : ""}`, W / 2, yy + 4);
     }
     const voteY = top + Math.max(yy - top, 120);
     ctx.fillStyle = "#e8b04a"; rr(ctx, 70, voteY + 18, 400, 58, 14); ctx.fill();
-    ctx.fillStyle = "#1a1408"; ctx.font = "700 19px ui-sans-serif, system-ui, sans-serif";
+    ctx.fillStyle = "#1a1408"; ctx.font = "800 20px ui-sans-serif, system-ui, sans-serif";
     ctx.fillText("Vote in comments: White · Black · Tie", W / 2, voteY + 36);
     ctx.fillStyle = "#a89f8e"; ctx.font = "14px ui-sans-serif, system-ui, sans-serif";
     ctx.fillText("Who won the banter?", W / 2, voteY + 92);
@@ -520,7 +620,7 @@ function exportCard() {
 }
 function showVoicesPf() {
   $("pf-voices").textContent = spectator
-    ? `${$("voice-white").value} vs ${$("voice-black").value} · HeyGen Voice Turbo (free), ≤${movesOrDefault() * 2} speech requests`
+    ? `${$("voice-white").value} vs ${$("voice-black").value} with ${$("voice-commentator").value} calling · HeyGen Voice Turbo (free), ≤${movesOrDefault() * 4} speech requests`
     : "Off (turn on Spectator mode)";
 }
 function showSpectate() { $("spectate").setAttribute("aria-pressed", String(spectator)); $("spectate").textContent = `Spectator mode: ${spectator ? "on" : "off"}`; showVoicesPf(); }
@@ -560,13 +660,72 @@ function renderBoard(fen, last) {
   board.setAttribute("aria-label", "Chessboard: " + pieces.join(", "));
 }
 
+const CAP_VAL = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+function boardMap(fen) {
+  const map = {};
+  fen.split(" ")[0].split("/").forEach((row, r) => {
+    let f = 0;
+    for (const ch of row) {
+      if (/\d/.test(ch)) f += +ch;
+      else map["abcdefgh"[f++] + (8 - r)] = ch;
+    }
+  });
+  return map;
+}
+function viewedEntry(entries) {
+  const e = viewIdx == null ? null : entries[viewIdx];
+  return e && e.kind === "line" && e.fen ? e : null;
+}
+// Captures come from SAN plus the previous position, so promotions and en passant stay correct.
+function capturedUpTo(entries, upto, startFen) {
+  let prev = startFen;
+  const by = { White: [], Black: [] }, pts = { White: 0, Black: 0 };
+  entries.forEach((e, i) => {
+    if (i > upto) return;
+    if (e.kind === "line" && e.fen) {
+      if ((e.san || "").includes("x") && e.last_move) {
+        const dest = e.last_move.slice(2, 4);
+        const ch = boardMap(prev)[dest] || (e.color === "White" ? "p" : "P");
+        by[e.color].push(ch);
+        pts[e.color] += CAP_VAL[ch.toLowerCase()] || 0;
+      }
+      prev = e.fen;
+    }
+  });
+  for (const side of ["White", "Black"]) by[side].sort((a, b) => CAP_VAL[b.toLowerCase()] - CAP_VAL[a.toLowerCase()]);
+  return { by, pts };
+}
+function renderCaptured(entries, upto, startFen) {
+  const { by, pts } = capturedUpTo(entries, upto, startFen);
+  for (const side of ["White", "Black"]) {
+    const host = $("cap-" + side.toLowerCase());
+    host.replaceChildren(...(by[side].length
+      ? by[side].map(ch => el("span", ch === ch.toUpperCase() ? "capw" : "capb", GLYPH[ch.toLowerCase()]))
+      : [el("span", "cap-none", "none")]));
+    const diff = side === "White" ? pts.White - pts.Black : pts.Black - pts.White;
+    $("cap-" + side.toLowerCase() + "-score").textContent = diff > 0 ? `+${diff}` : "";
+  }
+}
+
 // Banter is untrusted model text: only ever set through textContent.
 function renderTranscript(entries, typing) {
   const ol = $("transcript");
   const lastLine = entries.map(e => e.kind).lastIndexOf("line");
-  const items = entries.map((e, i) => {
-    if (e.kind !== "line") return el("li", "status", e.text);
-    const li = el("li", `bubble ${e.color}${i === lastLine ? " latest" : ""}`);
+  const viewed = viewedEntry(entries);
+  const items = entries.flatMap((e, i) => {
+    if (e.kind === "commentary") {
+      const li = el("li", "commentary");
+      li.append(el("span", "comm-label", `Broadcast${e.san ? " · " + e.san : ""}`), el("span", "comm-text", e.text));
+      return [li];
+    }
+    if (e.kind !== "line") return [el("li", "status", e.text)];
+    const li = el("li", `bubble ${e.color}${i === lastLine ? " latest" : ""}${viewed && i === viewIdx ? " viewed" : ""}`);
+    li.dataset.i = i;
+    li.tabIndex = 0;
+    li.setAttribute("role", "button");
+    li.setAttribute("aria-pressed", String(!!viewed && i === viewIdx));
+    li.setAttribute("aria-label", `View ${e.color} ${e.san || ""} on the board`);
+    li.title = "View this move on the board";
     const who = el("span", "who", `${e.color}${e.model ? " · " + (game && e.model === game.white ? (game.white_name || shortName(e.model)) : game && e.model === game.black ? (game.black_name || shortName(e.model)) : shortName(e.model)) : ""}`);
     if (e.model) who.title = e.model;
     who.append(el("span", "san", e.san));
@@ -577,14 +736,33 @@ function renderTranscript(entries, typing) {
       if (e.reason) badge.title = e.reason;
       li.append(badge);
     }
-    return li;
+    const out = [li];
+    if (e.commentary) {
+      const c = el("li", "commentary");
+      c.append(el("span", "comm-label", `Broadcast${e.san ? " · " + e.san : ""}`), el("span", "comm-text", e.commentary));
+      out.push(c);
+    }
+    return out;
   });
   items.reverse();  // newest first: the action is always at the top, no scrolling
   if (!items.length) items.push(el("li", "empty", "Start a live match or a sample replay. The trash talk lands here."));
   if (typing) { const t = el("li", `typing ${typing.color}`, typing.text); t.setAttribute("aria-hidden", "true"); items.unshift(t); }
+  const focusI = document.activeElement && document.activeElement.classList.contains("bubble") ? document.activeElement.dataset.i : null;
   ol.replaceChildren(...items);
   ol.scrollTop = 0;
+  if (focusI != null) { const b = ol.querySelector(`.bubble[data-i="${focusI}"]`); if (b) b.focus({ preventScroll: true }); }
 }
+
+function toggleView(i) { viewIdx = viewIdx === i ? null : i; render(); }
+$("transcript").addEventListener("click", ev => { const b = ev.target.closest(".bubble"); if (b) toggleView(Number(b.dataset.i)); });
+$("transcript").addEventListener("keydown", ev => {
+  if (ev.key !== "Enter" && ev.key !== " ") return;
+  const b = ev.target.closest(".bubble");
+  if (!b) return;
+  ev.preventDefault();
+  toggleView(Number(b.dataset.i));
+});
+$("live-board").onclick = () => { viewIdx = null; render(); };
 
 function setControls(status, mode) {
   const busy = status === "running" || status === "pausing" || status === "paused";
@@ -595,7 +773,7 @@ function setControls(status, mode) {
   $("resume").disabled = status !== "paused";
   $("stop").disabled = !busy;
   $("start").disabled = !CFG.live;
-  $("setup").querySelectorAll("input, select, button").forEach(x => x.disabled = busy);
+  $("setup").querySelectorAll("input, select, button, textarea").forEach(x => x.disabled = busy);
   $("new").hidden = status !== "over";
   $("turn").className = mode === "sample" ? "mode-sample" : "";
 }
@@ -604,6 +782,8 @@ function showResult(text) {
   $("result").hidden = !text;
   $("result-text").textContent = text || "";
   $("rematch").hidden = !(game && game.status === "over"); // rematch only makes sense for a finished live match
+  $("continue-row").hidden = !(game && game.status === "over" && game.result === "Move limit reached");
+  if (!game) $("continue-note").textContent = "";
 }
 function showMoment(entries) {
   const list = entries || [], pick = payoffOf(list);
@@ -614,22 +794,37 @@ function showMoment(entries) {
 
 function render() {
   if (sample) {
-    const s = sample, step = s.steps[s.i - 1], next = s.steps[s.i];
-    renderBoard(step ? step.fen : CFG.start_fen, step && step.last_move);
+    const s = sample, next = s.steps[s.i];
+    const ve = viewedEntry(s.transcript);
+    const shown = ve || s.steps[s.i - 1];
+    renderBoard(shown ? shown.fen : CFG.start_fen, shown && shown.last_move);
     renderTranscript(s.transcript, s.status === "running" && next ? { color: next.color, text: `${next.color} is lining up a comeback…` } : null);
+    renderCaptured(s.transcript, ve ? viewIdx : s.transcript.length - 1, CFG.start_fen);
     $("turn").textContent = s.status === "over" ? s.result : s.status === "paused" ? "Paused." : `${next ? next.color : ""} to move.`;
+    if (ve) $("turn").textContent = `Viewing ${ve.color} ${ve.san} · history`;
+    $("live-board").hidden = !ve;
     $("used").textContent = "Scripted. No provider requests.";
     setControls(s.status, "sample");
     showResult(s.status === "over" ? s.result : "");
     showMoment(s.status === "over" ? s.transcript : []);
     return;
   }
-  if (!game) { renderBoard(CFG.positions[$("start-pos").value].fen, null); renderTranscript([]); setControls("idle"); showResult(""); showMoment([]); return; }
-  renderBoard(game.fen, game.last_move);
+  if (!game) {
+    viewIdx = null;
+    const startFen = CFG.positions[$("start-pos").value].fen;
+    renderBoard(startFen, null);
+    renderTranscript([]);
+    renderCaptured([], -1, startFen);
+    $("live-board").hidden = true;
+    setControls("idle"); showResult(""); showMoment([]); return;
+  }
+  const ve = viewedEntry(game.transcript);
+  renderBoard(ve ? ve.fen : game.fen, ve ? ve.last_move : game.last_move);
   const model = game.turn === "White" ? game.white : game.black;
   const typing = game.status === "running" ? { color: game.turn, text: `${model} is cooking up a comeback…` }
     : game.status === "pausing" ? { color: game.turn, text: `Pausing after ${model}'s reply…` } : null;
   renderTranscript(game.transcript, typing);
+  renderCaptured(game.transcript, ve ? viewIdx : game.transcript.length - 1, CFG.positions[game.start || "midgame"].fen);
   $("turn").textContent = {
     running: `${game.turn} to move (${model}).`,
     pausing: "Pausing… (finishing the reply already in flight)",
@@ -637,6 +832,8 @@ function render() {
       ? `Auto-resuming: ${game.turn} (${model}) gets another try…` : `Paused. ${game.turn} (${model}) to move.`,
     over: game.result,
   }[game.status];
+  if (ve) $("turn").textContent = `Viewing ${ve.color} ${ve.san} · history`;
+  $("live-board").hidden = !ve;
   $("used").textContent = `Requests used: ${game.requests_used} of ${game.max_requests}`;
   setControls(game.status, "live");
   showResult(game.status === "over" ? game.result : "");
@@ -644,23 +841,32 @@ function render() {
 }
 
 function preflight() {
-  const w = $("white").value.trim(), b = $("black").value.trim();
+  const w = $("white").value.trim(), b = $("black").value.trim(), c = $("commentator").value.trim();
   $("pf-white").textContent = w || "—";
   $("pf-black").textContent = b || "—";
+  const commTone = $("commentator-tone").value || "sports";
+  const commLabel = COMMENTARY_TONE_LABELS[commTone] || commTone;
+  const commMode = $("commentator-mode").value || "every";
+  const commModeLabel = { every: "every move", big: "big moments only", quiet: "quiet moves only", off: "off" }[commMode] || commMode;
+  $("pf-commentator").textContent = (c ? `${shortName(c)} · ${commLabel}` : `Engine templates · ${commLabel}`) +
+    (commMode === "every" ? "" : ` · ${commModeLabel}`);
   $("pf-tone-white").textContent = $("tone-white").selectedOptions[0]?.textContent || "—";
   $("pf-tone-black").textContent = $("tone-black").selectedOptions[0]?.textContent || "—";
   const n = movesOrDefault(), maxRequests = n * 4, perSide = maxRequests / 2;
   $("pf-moves").textContent = fullMoves() ? `${n} full moves · ${CFG.positions[$("start-pos").value].label}` : `Enter 1 to ${CFG.max_full_moves}.`;
-  $("pf-requests").textContent = `${maxRequests} (one attempt + one retry per turn)`;
+  $("pf-requests").textContent = `${maxRequests} (one attempt + one retry per turn)` +
+    (c && commMode !== "off" ? ` + up to ${n * 2} commentator calls` : "");
   const cost = id => catalog[id] && perSide * (CFG.input_tokens * catalog[id].prompt + CFG.output_tokens * catalog[id].completion);
-  const cw = cost(w), cb = cost(b), loaded = Object.keys(catalog).length > 0;
-  const bad = loaded ? [w && cw === undefined && "White", b && cb === undefined && "Black"].filter(Boolean) : [];
-  const total = loaded && w && b && !bad.length ? cw + cb : null;
+  const cw = cost(w), cb = cost(b), cc = c && commMode !== "off" ? cost(c) : 0, loaded = Object.keys(catalog).length > 0;
+  const bad = loaded ? [w && cw === undefined && "White", b && cb === undefined && "Black",
+                        c && cc === undefined && "Commentator"].filter(Boolean) : [];
+  const total = loaded && w && b && !bad.length ? cw + cb + (cc || 0) : null;
   $("pf-cost").textContent = !loaded ? "Click a model field to load prices."
     : bad.length ? `${bad.join(" and ")} model not in the list.`
     : total == null ? "Pick both models."
     : `$${total.toFixed(4)} (ceilings per request: ${CFG.input_tokens} input, ${CFG.output_tokens} output tokens)`;
   $("setup-summary").textContent = (w && b ? `${shortName(w)} vs ${shortName(b)}` : "Pick two models") +
+    (c ? ` · ${shortName(c)} on commentary` : "") +
     ` · ${$("start-pos").value === "standard" ? "from the start" : "from mid-game"} · ${n} moves · ≤${maxRequests} requests` + (total != null ? ` · ≤$${total.toFixed(4)}` : "");
 }
 
@@ -711,15 +917,16 @@ async function sampleLoop() {
       await sleep(spectator ? 400 : me.i ? 1800 : 600);
       if (sample !== me || me.status !== "running") return;
       const s = me.steps[me.i++];
-      me.transcript.push({ kind: "line", color: s.color, san: s.san, text: s.text, fact: s.fact, fen: s.fen,
-                           last_move: s.last_move, points: s.points, check: s.check, mate: s.mate,
-                           stamp: s.stamp, reason: s.reason });
+      const lineEntry = { kind: "line", color: s.color, san: s.san, text: s.text, fact: s.fact, fen: s.fen,
+                          last_move: s.last_move, points: s.points, check: s.check, mate: s.mate,
+                          stamp: s.stamp, reason: s.reason, commentary: s.commentary };
+      me.transcript.push(lineEntry);
       if (me.i === me.steps.length) {
         me.status = "over"; me.result = "Move limit reached (sample replay)";
         me.transcript.push({ kind: "status", text: me.result });
       }
       render();
-      await speakLine(me.transcript[me.transcript.length - (me.status === "over" ? 2 : 1)], null);
+      await speakLine(lineEntry, null);
     }
   } finally { me.looping = false; }
 }
@@ -784,13 +991,27 @@ function attachCombo(input) {
   });
 }
 
-async function beginMatch(white, black, toneWhite, toneBlack, moves, startPos, voiceWhite, voiceBlack) {
-  $("white").value = white; $("black").value = black;
+async function beginMatch(white, black, toneWhite, toneBlack, moves, startPos, voiceWhite, voiceBlack, commentator = null,
+                         toneWhiteText = null, toneBlackText = null, commentatorTone = null, commentatorPrompt = null,
+                         voiceCommentator = null, commentatorMode = null) {
+  $("white").value = white; $("black").value = black; $("commentator").value = commentator || "";
   $("tone-white").value = toneWhite; $("tone-black").value = toneBlack;
-  sample = null; hold = false; resetVote(); $("export-note").textContent = "";
+  if (voiceCommentator && CFG.voices.includes(voiceCommentator)) $("voice-commentator").value = voiceCommentator;
+  $("commentator-mode").value = commentatorMode || "every";
+  if (commentatorTone && CFG.commentator_tones?.[commentatorTone]) $("commentator-tone").value = commentatorTone;
+  refreshToneText("tone-white"); refreshToneText("tone-black"); refreshCommentaryText();
+  if (toneWhiteText != null) $("tone-white-text").value = toneWhiteText;
+  if (toneBlackText != null) $("tone-black-text").value = toneBlackText;
+  if (commentatorPrompt != null) $("commentator-text").value = commentatorPrompt;
+  sample = null; viewIdx = null; hold = false; resetVote(); $("export-note").textContent = "";
   try {
     game = await api("POST", "/api/match", { white, black, tone: toneWhite, tone_white: toneWhite, tone_black: toneBlack, full_moves: moves, start: startPos,
-                                         voice_white: voiceWhite, voice_black: voiceBlack });
+                                         voice_white: voiceWhite, voice_black: voiceBlack,
+                                         voice_commentator: voiceCommentator || "gareth", commentator: commentator || null,
+                                         tone_white_text: toneWhiteText || null, tone_black_text: toneBlackText || null,
+                                         commentator_tone: commentatorTone || "sports",
+                                         commentator_mode: commentatorMode || "every",
+                                         commentator_prompt: commentatorPrompt || null });
   } catch (e) { $("setup-err").textContent = e.message; return; }
   $("setup").open = false; render(); $("pause").focus(); loop();
 }
@@ -801,18 +1022,46 @@ $("start").onclick = async () => {
     $($("white").value.trim() ? "black" : "white").focus(); return;
   }
   if (!fullMoves()) { $("setup").open = true; $("setup-err").textContent = `Move limit must be 1 to ${CFG.max_full_moves} full moves.`; $("moves").focus(); return; }
+  if (!$("tone-white-text").value.trim()) refreshToneText("tone-white");
+  if (!$("tone-black-text").value.trim()) refreshToneText("tone-black");
+  if (!$("commentator-text").value.trim()) refreshCommentaryText();
   await beginMatch($("white").value.trim(), $("black").value.trim(), $("tone-white").value, $("tone-black").value, fullMoves(), $("start-pos").value,
-                   $("voice-white").value, $("voice-black").value);
+                   $("voice-white").value, $("voice-black").value, $("commentator").value.trim() || null,
+                   $("tone-white-text").value.trim() || null, $("tone-black-text").value.trim() || null,
+                   $("commentator-tone").value || "sports", $("commentator-text").value.trim() || null,
+                   $("voice-commentator").value || "gareth", $("commentator-mode").value || "every");
 };
+$("continue-match").onclick = async () => {
+  if (!game || game.status !== "over" || game.result !== "Move limit reached") return;
+  const extra = Number($("extra-moves").value);
+  if (!Number.isInteger(extra) || extra < 1 || extra > 25) {
+    $("continue-note").textContent = "Enter 1 to 25 extra full moves.";
+    $("extra-moves").focus();
+    return;
+  }
+  $("continue-note").textContent = "";
+  try {
+    game = await api("POST", `/api/match/${game.id}/extend`, { extra_full_moves: extra });
+  } catch (e) { $("continue-note").textContent = e.message; return; }
+  viewIdx = null;
+  hold = false;
+  render();
+  $("pause").focus();
+  loop();
+};
+
 $("rematch").onclick = async () => {
   if (!game || game.status !== "over") return;
   stopSpeech();
   await beginMatch(game.black, game.white, game.black_tone || game.tone, game.white_tone || game.tone, game.full_moves, game.start || "midgame",
-                   game.voices.Black, game.voices.White);
+                   game.voices.Black, game.voices.White, game.commentator || null,
+                   game.black_tone_text || null, game.white_tone_text || null,
+                   game.commentator_tone || "sports", game.commentator_prompt || null,
+                   game.voices.Commentator || "gareth", game.commentator_mode || "every");
 };
 
 $("sample").onclick = async () => {
-  game = null; resetVote(); $("setup-err").textContent = "";
+  game = null; viewIdx = null; resetVote(); $("setup-err").textContent = "";
   const steps = await api("GET", "/api/sample");
   sample = { steps, i: 0, status: "running", result: null,
              transcript: [{ kind: "status", text: "Sample replay: a scripted game with scripted lines. Not a live match; no provider is called." }] };
@@ -837,7 +1086,7 @@ $("stop").onclick = async () => {
   if (sample) { sample.status = "over"; sample.result = "Stopped by viewer (sample replay)"; sample.transcript.push({ kind: "status", text: sample.result }); render(); $("new").focus(); return; }
   game = await api("POST", `/api/match/${game.id}/stop`); render(); $("new").focus();
 };
-$("new").onclick = () => { stopSpeech(); game = null; sample = null; $("export-note").textContent = ""; render(); $("turn").textContent = "Ready."; $("start").focus(); };
+$("new").onclick = () => { stopSpeech(); game = null; sample = null; viewIdx = null; $("export-note").textContent = ""; render(); $("turn").textContent = "Ready."; $("start").focus(); };
 
 document.querySelectorAll("input[name=vote]").forEach(r => r.onchange = async () => {
   if (sample) { $("vote-note").textContent = `Banter vote: ${r.value}. (Sample replay; not saved.)`; return; }
@@ -852,9 +1101,10 @@ $("copy").onclick = async () => {
   const vote = document.querySelector("input[name=vote]:checked").value;
   const pick = payoffOf(entries);
   const lines = [head, ...entries.map(e => {
+    if (e.kind === "commentary") return `Commentary: ${e.text}`;
     if (e.kind !== "line") return `[${e.text}]`;
     const stamp = e.stamp ? ` [${e.stamp}${e.stamp === "CAUGHT" && e.reason ? ": " + e.reason : ""}]` : "";
-    return `${e.color} ${e.san}: ${e.text}${stamp}${e.fact ? `\n   (${e.fact})` : ""}`;
+    return `${e.color} ${e.san}: ${e.text}${stamp}${e.fact ? `\n   (${e.fact})` : ""}${e.commentary ? `\n   Commentary: ${e.commentary}` : ""}`;
   })];
   if (pick) lines.push(`Moment of the match: ${pick.color} ${pick.san} — “${pick.text}”`);
   lines.push(`Banter vote: ${vote}`, "Vote in comments: White / Black / Tie — who won the banter?",
@@ -866,19 +1116,63 @@ $("copy").onclick = async () => {
 $("clip").onclick = () => { exportClip(); };
 $("card").onclick = () => { exportCard(); };
 
-for (const id of ["white", "black"]) attachCombo($(id));
+for (const id of ["white", "black", "commentator"]) attachCombo($(id));
 const TONE_LABELS = { playful: "Playful (PG funny)", sharp: "Sharp (PG-13 roast)", own: "Model's own voice",
   coach: "Coach (funny chess lessons)", grandmaster: "Grandmaster (strategy wit)", warroom: "War-room general",
   commentator: "Sports commentator", rival: "Sibling rival", poet: "Poet (board imagery)", villain: "Movie villain",
   pirate: "Pirate captain", cowboy: "Cowboy gunslinger", noir: "Noir detective", naturalist: "Nature narrator",
-  lawyer: "Courtroom lawyer", chef: "Fried Liver chef", trailer: "Movie trailer voice", philosopher: "Stoic philosopher" };
+  lawyer: "Courtroom lawyer", chef: "Fried Liver chef", trailer: "Movie trailer voice", philosopher: "Stoic philosopher",
+  herald: "Royal herald", dragon: "Hoarding dragon", vampire: "Vampire count", wizard: "Chess wizard",
+  knight: "Knight errant", samurai: "Samurai strategist", viking: "Viking raider", gladiator: "Gladiator",
+  ringmaster: "Circus ringmaster", madscientist: "Mad scientist", spy: "Spymaster", superhero: "Superhero",
+  henchman: "Comic henchman", butler: "Dry butler", grandma: "Grandma", robot: "Deadpan robot",
+  alien: "Bemused alien", reaper: "Cheerful reaper", mascot: "Board mascot", bard: "Shakespearean bard",
+  auctioneer: "Auctioneer", therapist: "Deadpan therapist", streamer: "Hype streamer", weather: "Weather reporter" };
+const COMMENTARY_TONE_LABELS = { sports: "Classic play-by-play", analyst: "Chess analyst", hype: "Hype caster",
+  comedian: "Comic relief", dramatic: "Epic drama", noir: "Noir narrator", coach: "Coach broadcaster",
+  historian: "Match historian" };
+function refreshToneText(id) {
+  const box = $(id + "-text"), key = $(id).value;
+  box.dataset.toneKey = key;
+  box.value = localStorage.getItem("tone-text-" + key) ?? CFG.tones[key] ?? "";
+}
+function refreshCommentaryText() {
+  const key = $("commentator-tone").value || "sports", box = $("commentator-text");
+  box.dataset.toneKey = key;
+  box.value = localStorage.getItem("commentary-text-" + key) ??
+    `${CFG.commentary_prompt}\nBroadcast personality: ${CFG.commentator_tones?.[key] || ""}`;
+}
+function fillCommentaryTones() {
+  const sel = $("commentator-tone"), saved = localStorage.getItem("commentary-tone");
+  sel.replaceChildren(...Object.keys(CFG.commentator_tones || {}).map(k => Object.assign(el("option"), { value: k, textContent: COMMENTARY_TONE_LABELS[k] || k })));
+  sel.value = CFG.commentator_tones?.[saved] ? saved : "sports";
+  sel.onchange = () => { localStorage.setItem("commentary-tone", sel.value); refreshCommentaryText(); preflight(); };
+  refreshCommentaryText();
+}
 function fillTones(id) {
   const sel = $(id), saved = localStorage.getItem(id);
   sel.replaceChildren(...Object.keys(CFG.tones).map(k => Object.assign(el("option"), { value: k, textContent: TONE_LABELS[k] || k })));
   sel.value = CFG.tones[saved] ? saved : "playful";
-  sel.onchange = () => { localStorage.setItem(id, sel.value); preflight(); };
+  sel.onchange = () => { localStorage.setItem(id, sel.value); refreshToneText(id); preflight(); };
+  refreshToneText(id);
 }
 fillTones("tone-white"); fillTones("tone-black");
+for (const id of ["tone-white", "tone-black"]) {
+  const box = $(id + "-text");
+  box.addEventListener("input", () => {
+    const key = box.dataset.toneKey || $(id).value;
+    if (box.value.trim()) localStorage.setItem("tone-text-" + key, box.value);
+    else localStorage.removeItem("tone-text-" + key);
+  });
+  $("reset-" + id).onclick = () => { localStorage.removeItem("tone-text-" + $(id).value); refreshToneText(id); };
+}
+$("commentator-text").addEventListener("input", e => {
+  const key = e.target.dataset.toneKey || $("commentator-tone").value || "sports";
+  if (e.target.value.trim()) localStorage.setItem("commentary-text-" + key, e.target.value);
+  else localStorage.removeItem("commentary-text-" + key);
+});
+$("reset-commentator").onclick = () => { localStorage.removeItem("commentary-text-" + ($("commentator-tone").value || "sports")); refreshCommentaryText(); };
+fillCommentaryTones();
 $("start-pos").replaceChildren(...Object.entries(CFG.positions).map(([k, p]) => Object.assign(el("option"), { value: k, textContent: p.label })));
 $("start-pos").value = CFG.positions[localStorage.getItem("start-pos")] ? localStorage.getItem("start-pos") : "midgame";
 $("start-pos").onchange = () => { localStorage.setItem("start-pos", $("start-pos").value); preflight(); if (!game && !sample) render(); };
@@ -903,9 +1197,15 @@ $("spectate").onclick = () => {
   if (!spectator) stopSpeech();
   showSpectate();
 };
-for (const side of ["white", "black"]) $("voice-" + side).onchange = e => { localStorage.setItem("hg-voice-" + side, e.target.value); showVoicesPf(); };
+for (const side of ["white", "black", "commentator"]) $("voice-" + side).onchange = e => { localStorage.setItem("hg-voice-" + side, e.target.value); showVoicesPf(); };
+const savedCommMode = localStorage.getItem("commentary-mode");
+if ([...$("commentator-mode").options].some(o => o.value === savedCommMode)) $("commentator-mode").value = savedCommMode;
+$("commentator-mode").onchange = e => { localStorage.setItem("commentary-mode", e.target.value); preflight(); };
 fillVoices();
 showSpectate();
+if (CFG.default_models?.white) $("white").value = CFG.default_models.white;
+if (CFG.default_models?.black) $("black").value = CFG.default_models.black;
+if (CFG.default_models?.commentator) $("commentator").value = CFG.default_models.commentator;
 preflight();
 render();
 </script>
