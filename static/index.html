@@ -75,6 +75,11 @@
   .bubble.latest .say { font-size: 21px; }
   .bubble .fact { display: block; margin-top: 6px; font-size: 12.5px; opacity: .78; }
   .bubble .fact::before { content: "What happened: "; font-weight: 700; }
+  .stamp { display: inline-block; margin-top: 6px; padding: 1px 7px; border-radius: 999px; font-size: 11px; font-weight: 700; letter-spacing: .04em; background: #0002; }
+  .stamp.TRUE { background: #2e7d46; color: #fff; }
+  .stamp.CAUGHT { background: #b3261e; color: #fff; }
+  .stamp.UNCHECKED { background: #0002; opacity: .75; }
+  #moment { margin-top: 4px; font-size: 14px; color: var(--ink); }
   #transcript .status { align-self: center; text-align: center; color: var(--muted); font-size: 12.5px; font-style: italic; max-width: 90%; }
   #transcript .typing { align-self: flex-start; color: var(--muted); font-style: italic; font-size: 14px; }
   #transcript .typing.Black { align-self: flex-end; }
@@ -156,15 +161,23 @@
     <section id="result" class="card" aria-labelledby="res-h" hidden>
       <h2 id="res-h">Result</h2>
       <p id="result-text"></p>
+      <p id="moment" class="note" aria-live="polite"></p>
       <fieldset>
-        <legend>Who won the banter? (Optional. It never changes the chess result.)</legend>
+        <legend>Who won the banter? (Optional here. It never changes the chess result. Exported clips and cards ask viewers to vote in the comments.)</legend>
         <label><input type="radio" name="vote" value="white"> White</label>
         <label><input type="radio" name="vote" value="black"> Black</label>
         <label><input type="radio" name="vote" value="tie"> Tie</label>
         <label><input type="radio" name="vote" value="unjudged" checked> Unjudged</label>
       </fieldset>
       <p id="vote-note" class="note" aria-live="polite"></p>
-      <div class="row" style="margin-top:10px"><button id="copy" type="button">Copy transcript</button><span id="copy-note" class="note" style="margin:0" aria-live="polite"></span></div>
+      <div class="row" style="margin-top:10px">
+        <button id="copy" type="button">Copy transcript</button>
+        <button id="clip" type="button" title="Download a vertical captioned replay (15-30 seconds) you can post anywhere">Export clip</button>
+        <button id="card" type="button" title="Download a vertical share card with the final board, the moment of the match, and the vote prompt">Export share card</button>
+        <button id="rematch" type="button" hidden title="Start a new match with the same models and colors swapped">Rematch, colors swapped</button>
+        <span id="copy-note" class="note" style="margin:0" aria-live="polite"></span>
+      </div>
+      <p id="export-note" class="note" role="status"></p>
     </section>
   </div>
 </main>
@@ -175,6 +188,20 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const GLYPH = { k: "♚", q: "♛", r: "♜", b: "♝", n: "♞", p: "♟" };
 const NAMES = { k: "king", q: "queen", r: "rook", b: "bishop", n: "knight", p: "pawn" };
+// Character name for a model ID, mirroring match.short_name: 'anthropic/claude-haiku-4-5' -> 'Claude Haiku.4.5'.
+function shortName(id) {
+  let s = (id || "").split("/").pop().replace(/[-_]+(\d)(?=[-_0-9]|$)/g, ".$1").replace(/[-_]+/g, " ").trim();
+  return s.split(" ").filter(Boolean).map(w => w.toLowerCase().startsWith("gpt") ? "GPT" + w.slice(3) : w.charAt(0).toUpperCase() + w.slice(1)).join(" ") || (id || "");
+}
+function payoffOf(entries) { // the decisive moment: biggest capture, then mate, then check, latest wins ties
+  let best = null, score = 0; // a quiet move scores 0 and must never become the moment by tie-break
+  for (const e of entries) {
+    if (e.kind === "status" || !e.san) continue;
+    const s = (e.points || 0) * 10 + (e.mate ? 100 : 0) + (e.check ? 25 : 0);
+    if (s > 0 && s >= score) { score = s; best = e; }
+  }
+  return best;
+}
 let catalog = {};            // id -> {prompt, completion}
 let game = null;             // live match view from the server
 let sample = null;           // {steps, i, status, transcript, result}
@@ -242,6 +269,251 @@ async function speakLine(entry, index) {
   return browserSpeak(entry.text, entry.color);
 }
 const stopSpeech = () => { speechEpoch++; if (synth) synth.cancel(); if (currentAudio) currentAudio.stop(); };
+
+// ---- Shareable artifacts: a vertical captioned clip and a PNG share card, drawn on canvas ----
+// The match itself stays local and ephemeral. Export is the only thing built to travel: hook frame,
+// one frame per spoken line (position, line, engine caption, fact-check stamp), payoff frame with
+// the official result, the moment of the match, and a vote prompt for wherever it gets posted.
+function exportSource() {
+  if (sample) {
+    const lines = sample.steps.map(entry => ({ entry, index: null }));
+    return { lines, isSample: true, whiteName: "White (scripted)", blackName: "Black (scripted)",
+             whiteId: "", blackId: "", startFen: CFG.start_fen,
+             startLabel: CFG.positions.midgame.label, resultText: sample.result || "Move limit reached (sample replay)",
+             finalFen: lines.length ? lines[lines.length - 1].entry.fen : CFG.start_fen,
+             finalLast: lines.length ? lines[lines.length - 1].entry.last_move : null };
+  }
+  if (!game) return { lines: [], isSample: false };
+  const lines = [];
+  game.transcript.forEach((entry, index) => { if (entry.kind === "line") lines.push({ entry, index }); });
+  return { lines, isSample: false,
+           whiteName: game.white_name || shortName(game.white), blackName: game.black_name || shortName(game.black),
+           whiteId: game.white, blackId: game.black,
+           startFen: CFG.positions[game.start || "midgame"].fen,
+           startLabel: CFG.positions[game.start || "midgame"].label, resultText: game.result || "",
+           finalFen: game.fen, finalLast: game.last_move };
+}
+const slug = s => (s || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "match";
+function wrapLines(ctx, text, maxWidth, maxLines) {
+  const words = String(text || "").split(/\s+/).filter(Boolean), lines = [];
+  let line = "";
+  for (const w of words) {
+    const test = line ? line + " " + w : w;
+    if (ctx.measureText(test).width <= maxWidth || !line) line = test;
+    else { lines.push(line); line = w; if (lines.length === maxLines) break; }
+  }
+  if (line && lines.length < maxLines) lines.push(line);
+  return lines;
+}
+function rr(ctx, x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y); ctx.lineTo(x + w - r, y); ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r); ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h); ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r); ctx.quadraticCurveTo(x, y, x + r, y); ctx.closePath();
+}
+function drawBoardCanvas(ctx, fen, last, x, y, size) {
+  const sq = size / 8;
+  ctx.save();
+  fen.split(" ")[0].split("/").forEach((row, r) => {
+    let f = 0;
+    for (const ch of row) {
+      if (/\d/.test(ch)) { for (let k = 0; k < +ch; k++) paint(r, f++, null); }
+      else paint(r, f++, ch);
+    }
+  });
+  function paint(r, f, ch) {
+    ctx.fillStyle = (r + f) % 2 ? "#a7774f" : "#e9d8b4";
+    ctx.fillRect(x + f * sq, y + r * sq, sq, sq);
+    const name = "abcdefgh"[f] + (8 - r);
+    if (last && last.includes(name)) { ctx.fillStyle = "rgba(232,176,74,.55)"; ctx.fillRect(x + f * sq, y + r * sq, sq, sq); }
+    if (f === 0 || r === 7) {
+      ctx.fillStyle = "rgba(0,0,0,.55)"; ctx.font = "11px ui-sans-serif, system-ui, sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "top";
+      if (f === 0) ctx.fillText(String(8 - r), x + f * sq + 3, y + r * sq + 2);
+      if (r === 7) ctx.fillText("abcdefgh"[f], x + f * sq + sq - 10, y + r * sq + sq - 13);
+    }
+    if (ch) {
+      const white = ch === ch.toUpperCase();
+      ctx.font = `${sq * 0.72}px ui-sans-serif, system-ui, sans-serif`;
+      ctx.textAlign = "center"; ctx.textBaseline = "middle";
+      if (white) { ctx.strokeStyle = "rgba(0,0,0,.85)"; ctx.lineWidth = 4; ctx.strokeText(GLYPH[ch.toLowerCase()], x + f * sq + sq / 2, y + r * sq + sq / 2 + 2); ctx.fillStyle = "#fff"; }
+      else { ctx.strokeStyle = "rgba(255,255,255,.85)"; ctx.lineWidth = 4; ctx.strokeText(GLYPH[ch.toLowerCase()], x + f * sq + sq / 2, y + r * sq + sq / 2 + 2); ctx.fillStyle = "#141414"; }
+      ctx.fillText(GLYPH[ch.toLowerCase()], x + f * sq + sq / 2, y + r * sq + sq / 2 + 2);
+    }
+  }
+  ctx.restore();
+}
+function stampColors(stamp) {
+  return stamp === "CAUGHT" ? "#b3261e" : stamp === "TRUE" ? "#2e7d46" : "#6b6252";
+}
+function drawFrame(ctx, src, frame) {
+  const W = 540, H = 960;
+  ctx.fillStyle = "#14120f"; ctx.fillRect(0, 0, W, H);
+  ctx.textAlign = "center"; ctx.textBaseline = "top";
+  ctx.fillStyle = "#f2ebdd"; ctx.font = "700 27px ui-sans-serif, system-ui, sans-serif";
+  const title = wrapLines(ctx, `${src.whiteName} vs ${src.blackName}`, 500, 1)[0] || "";
+  ctx.fillText(title, W / 2, 26);
+  ctx.fillStyle = "#a89f8e"; ctx.font = "15px ui-sans-serif, system-ui, sans-serif";
+  ctx.fillText(`AI Chess Clean · ${src.startLabel}${src.isSample ? " · sample replay" : ""}`, W / 2, 62);
+  const entry = frame.mode === "move" ? frame.item.entry : null;
+  if (frame.mode === "hook") drawBoardCanvas(ctx, src.startFen, null, 45, 105, 450);
+  else if (frame.mode === "move") drawBoardCanvas(ctx, entry.fen, entry.last_move, 45, 105, 450);
+  else drawBoardCanvas(ctx, src.finalFen, src.finalLast, 45, 105, 450);
+  const top = 585;
+  if (frame.mode === "hook") {
+    ctx.fillStyle = "#f2ebdd"; ctx.font = "700 34px ui-serif, Georgia, serif";
+    ctx.fillText("Two models. One sharp mid-game.", W / 2, top + 10);
+    ctx.font = "400 23px ui-serif, Georgia, serif"; ctx.fillStyle = "#e8dcc0";
+    ctx.fillText("Who wins the chess?", W / 2, top + 70);
+    ctx.fillText("Who wins the banter?", W / 2, top + 106);
+    ctx.font = "16px ui-sans-serif, system-ui, sans-serif"; ctx.fillStyle = "#a89f8e";
+    wrapLines(ctx, "Every move gets one trash-talk line, an engine caption, and a fact-check stamp. False claims get caught.", 460, 3)
+      .forEach((l, i) => ctx.fillText(l, W / 2, top + 165 + i * 22));
+  } else if (frame.mode === "move") {
+    const isWhite = entry.color === "White";
+    const bx = isWhite ? 24 : 92, bw = 424, bh = 300;
+    ctx.fillStyle = isWhite ? "#f3ead7" : "#27313d";
+    rr(ctx, bx, top, bw, bh, 16); ctx.fill();
+    if (!isWhite) { ctx.strokeStyle = "#8fb3d9"; ctx.lineWidth = 2; ctx.stroke(); }
+    const ink = isWhite ? "#1d1912" : "#e6eef7", muted = isWhite ? "rgba(29,25,18,.72)" : "rgba(230,238,247,.72)";
+    ctx.textAlign = "left";
+    const name = entry.model ? (entry.model === src.whiteId ? src.whiteName : entry.model === src.blackId ? src.blackName : shortName(entry.model)) : entry.color;
+    ctx.fillStyle = ink; ctx.font = "700 16px ui-sans-serif, system-ui, sans-serif";
+    ctx.fillText(`${entry.color} · ${name}  ${entry.san}`, bx + 20, top + 18);
+    if (entry.stamp) {
+      const label = entry.stamp === "CAUGHT" ? "CAUGHT LYING" : entry.stamp;
+      ctx.font = "700 13px ui-sans-serif, system-ui, sans-serif";
+      const tw = ctx.measureText(label).width + 20;
+      ctx.fillStyle = stampColors(entry.stamp);
+      rr(ctx, bx + bw - tw - 14, top + 14, tw, 24, 12); ctx.fill();
+      ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.fillText(label, bx + bw - tw / 2 - 14, top + 19);
+      ctx.textAlign = "left";
+    }
+    ctx.fillStyle = ink; ctx.font = "400 27px ui-serif, Georgia, serif";
+    let yy = top + 58;
+    for (const l of wrapLines(ctx, entry.text, bw - 40, 4)) { ctx.fillText(l, bx + 20, yy); yy += 34; }
+    ctx.fillStyle = muted; ctx.font = "16px ui-sans-serif, system-ui, sans-serif";
+    yy += 6;
+    for (const l of wrapLines(ctx, "What happened: " + (entry.fact || ""), bw - 40, 3)) { ctx.fillText(l, bx + 20, yy); yy += 21; }
+    if (entry.stamp === "CAUGHT" && entry.reason) {
+      ctx.fillStyle = "#f08a7a"; ctx.font = "700 15px ui-sans-serif, system-ui, sans-serif";
+      ctx.fillText("Caught: " + entry.reason, bx + 20, yy + 2);
+    }
+    ctx.textAlign = "center"; ctx.fillStyle = "#a89f8e"; ctx.font = "14px ui-sans-serif, system-ui, sans-serif";
+    ctx.fillText("Vote banter at the end", W / 2, top + bh + 14);
+  } else {
+    const pick = payoffOf(src.lines.map(l => l.entry));
+    ctx.fillStyle = "#f2ebdd"; ctx.font = "700 32px ui-serif, Georgia, serif";
+    let yy = top + 6;
+    for (const l of wrapLines(ctx, src.resultText || "Match over", 480, 2)) { ctx.fillText(l, W / 2, yy); yy += 40; }
+    if (pick) {
+      ctx.fillStyle = "#e8b04a"; ctx.font = "700 16px ui-sans-serif, system-ui, sans-serif";
+      ctx.fillText("Moment of the match", W / 2, yy + 8); yy += 38;
+      ctx.fillStyle = "#f2ebdd"; ctx.font = "italic 400 23px ui-serif, Georgia, serif";
+      for (const l of wrapLines(ctx, `“${pick.text}”`, 470, 3)) { ctx.fillText(l, W / 2, yy); yy += 30; }
+      ctx.font = "15px ui-sans-serif, system-ui, sans-serif"; ctx.fillStyle = pick.stamp === "CAUGHT" ? "#f08a7a" : "#a89f8e";
+      ctx.fillText(`${pick.color} ${pick.san}${pick.stamp ? " · " + (pick.stamp === "CAUGHT" ? "CAUGHT LYING" : pick.stamp) : ""}`, W / 2, yy + 4);
+    }
+    const voteY = top + Math.max(yy - top, 120);
+    ctx.fillStyle = "#e8b04a"; rr(ctx, 70, voteY + 18, 400, 58, 14); ctx.fill();
+    ctx.fillStyle = "#1a1408"; ctx.font = "700 19px ui-sans-serif, system-ui, sans-serif";
+    ctx.fillText("Vote in comments: White · Black · Tie", W / 2, voteY + 36);
+    ctx.fillStyle = "#a89f8e"; ctx.font = "14px ui-sans-serif, system-ui, sans-serif";
+    ctx.fillText("Who won the banter?", W / 2, voteY + 92);
+  }
+}
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob), a = el("a");
+  a.href = url; a.download = filename; document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 4000);
+}
+function playExportAudio(url, actx, dest) {
+  return new Promise(done => {
+    const a = new Audio(url);
+    let srcEl = null, finished = false;
+    const end = () => {
+      if (finished) return; finished = true;
+      try { srcEl && srcEl.disconnect(); } catch (e) { /* already gone */ }
+      try { a.pause(); } catch (e) { /* already stopped */ }
+      URL.revokeObjectURL(url); done();
+    };
+    if (actx && dest) { try { srcEl = actx.createMediaElementSource(a); srcEl.connect(actx.destination); srcEl.connect(dest); } catch (e) { srcEl = null; } }
+    a.onended = end; a.onerror = end;
+    a.onloadedmetadata = () => { if (isFinite(a.duration)) setTimeout(end, (a.duration + 1.2) * 1000); };
+    setTimeout(end, 15000);
+    a.play().catch(end);
+  });
+}
+const holdMs = text => Math.min(2400, Math.max(1400, 900 + String(text || "").length * 28));
+async function exportClip() {
+  const note = $("export-note"), src = exportSource();
+  if (!src.lines.length) { note.textContent = "Finish or stop a match first, then export the clip."; return; }
+  const probe = document.createElement("canvas");
+  if (!window.MediaRecorder || !probe.captureStream) { note.textContent = "This browser cannot record a clip. Use Export share card instead."; return; }
+  stopSpeech();
+  const cv = document.createElement("canvas"); cv.width = 540; cv.height = 960;
+  const ctx = cv.getContext("2d");
+  let actx = null, dest = null;
+  if (!src.isSample) {
+    try { actx = new (window.AudioContext || window.webkitAudioContext)(); dest = actx.createMediaStreamDestination(); await actx.resume(); } catch (e) { actx = dest = null; }
+  }
+  const mimes = ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm", "video/mp4"]
+    .filter(t => MediaRecorder.isTypeSupported(t));
+  if (!mimes.length) { note.textContent = "This browser cannot record a clip. Use Export share card instead."; return; }
+  const combined = new MediaStream([...cv.captureStream(30).getVideoTracks(), ...(dest ? dest.stream.getAudioTracks() : [])]);
+  const rec = new MediaRecorder(combined, { mimeType: mimes[0], videoBitsPerSecond: 4000000 });
+  const chunks = [];
+  rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+  const stopped = new Promise(r => { rec.onstop = r; });
+  let draw = () => drawFrame(ctx, src, { mode: "hook" });
+  draw();
+  rec.start(200);
+  const ticker = setInterval(() => draw(), 120); // keep frames flowing while a voice line plays
+  note.textContent = src.isSample ? "Rendering the sample as a silent captioned clip…" : "Rendering the captioned clip with voices… keep this tab open.";
+  try {
+    await sleep(1300);
+    for (const item of src.lines) {
+      draw = () => drawFrame(ctx, src, { mode: "move", item });
+      draw();
+      let played = false;
+      if (!src.isSample && game) {
+        try {
+          const res = await fetch(`/api/match/${game.id}/speak/${item.index}`, { method: "POST", headers: { "X-Token": CFG.token } });
+          if (!res.ok) throw new Error("voice unavailable");
+          const url = URL.createObjectURL(await res.blob());
+          await playExportAudio(url, actx, dest); played = true;
+        } catch (e) { played = false; } // fall through to the timed hold
+      }
+      if (!played) await sleep(holdMs(item.entry.text));
+    }
+    draw = () => drawFrame(ctx, src, { mode: "final" });
+    draw();
+    await sleep(2200);
+  } catch (e) {
+    note.textContent = "Clip rendering hit a problem: " + e.message;
+  } finally {
+    clearInterval(ticker);
+    if (rec.state !== "inactive") rec.stop();
+  }
+  await stopped;
+  if (actx) { try { await actx.close(); } catch (e) { /* already closed */ } }
+  if (!chunks.length) { note.textContent = "Clip rendering produced no video. Use Export share card instead."; return; }
+  const ext = mimes[0].includes("mp4") ? "mp4" : "webm";
+  downloadBlob(new Blob(chunks, { type: mimes[0] }), `ai-chess-clean-${slug(src.whiteName)}-vs-${slug(src.blackName)}.${ext}`);
+  note.textContent = "Clip downloaded. Post it and ask viewers to vote White, Black, or Tie for banter.";
+}
+function exportCard() {
+  const note = $("export-note"), src = exportSource();
+  if (!src.lines.length) { note.textContent = "Finish or stop a match first, then export the card."; return; }
+  const cv = document.createElement("canvas"); cv.width = 1080; cv.height = 1920;
+  const ctx = cv.getContext("2d"); ctx.scale(2, 2);
+  drawFrame(ctx, src, { mode: "final" });
+  cv.toBlob(blob => {
+    if (!blob) { note.textContent = "Card export failed in this browser."; return; }
+    downloadBlob(blob, `ai-chess-clean-${slug(src.whiteName)}-vs-${slug(src.blackName)}-card.png`);
+    note.textContent = "Share card downloaded. Post it and ask viewers to vote White, Black, or Tie for banter.";
+  }, "image/png");
+}
 function showVoicesPf() {
   $("pf-voices").textContent = spectator
     ? `${$("voice-white").value} vs ${$("voice-black").value} · HeyGen Voice Turbo (free), ≤${movesOrDefault() * 2} speech requests`
@@ -291,10 +563,16 @@ function renderTranscript(entries, typing) {
   const items = entries.map((e, i) => {
     if (e.kind !== "line") return el("li", "status", e.text);
     const li = el("li", `bubble ${e.color}${i === lastLine ? " latest" : ""}`);
-    const who = el("span", "who", `${e.color}${e.model ? " · " + e.model : ""}`);
+    const who = el("span", "who", `${e.color}${e.model ? " · " + (game && e.model === game.white ? (game.white_name || shortName(e.model)) : game && e.model === game.black ? (game.black_name || shortName(e.model)) : shortName(e.model)) : ""}`);
+    if (e.model) who.title = e.model;
     who.append(el("span", "san", e.san));
     li.append(who, el("span", "say", e.text));
     if (e.fact) li.append(el("span", "fact", e.fact));
+    if (e.stamp) {
+      const badge = el("span", `stamp ${e.stamp}`, e.stamp === "CAUGHT" ? "CAUGHT LYING" : e.stamp);
+      if (e.reason) badge.title = e.reason;
+      li.append(badge);
+    }
     return li;
   });
   items.reverse();  // newest first: the action is always at the top, no scrolling
@@ -321,6 +599,13 @@ function setControls(status, mode) {
 function showResult(text) {
   $("result").hidden = !text;
   $("result-text").textContent = text || "";
+  $("rematch").hidden = !(game && game.status === "over"); // rematch only makes sense for a finished live match
+}
+function showMoment(entries) {
+  const list = entries || [], pick = payoffOf(list);
+  const hasLine = list.some(e => e.san);
+  $("moment").textContent = pick ? `Moment of the match: ${pick.color} ${pick.san} — “${pick.text}”${pick.stamp === "CAUGHT" ? " (caught lying)" : ""}`
+    : hasLine ? "Moment of the match: no capture, check, or mate stood out." : "";
 }
 
 function render() {
@@ -332,9 +617,10 @@ function render() {
     $("used").textContent = "Scripted. No provider requests.";
     setControls(s.status, "sample");
     showResult(s.status === "over" ? s.result : "");
+    showMoment(s.status === "over" ? s.transcript : []);
     return;
   }
-  if (!game) { renderBoard(CFG.positions[$("start-pos").value].fen, null); renderTranscript([]); setControls("idle"); return; }
+  if (!game) { renderBoard(CFG.positions[$("start-pos").value].fen, null); renderTranscript([]); setControls("idle"); showResult(""); showMoment([]); return; }
   renderBoard(game.fen, game.last_move);
   const model = game.turn === "White" ? game.white : game.black;
   const typing = game.status === "running" ? { color: game.turn, text: `${model} is cooking up a comeback…` }
@@ -350,6 +636,7 @@ function render() {
   $("used").textContent = `Requests used: ${game.requests_used} of ${game.max_requests}`;
   setControls(game.status, "live");
   showResult(game.status === "over" ? game.result : "");
+  showMoment(game.status === "over" ? game.transcript : []);
 }
 
 function preflight() {
@@ -367,8 +654,7 @@ function preflight() {
     : bad.length ? `${bad.join(" and ")} model not in the list.`
     : total == null ? "Pick both models."
     : `$${total.toFixed(4)} (ceilings per request: ${CFG.input_tokens} input, ${CFG.output_tokens} output tokens)`;
-  const short = id => id.split("/").pop();
-  $("setup-summary").textContent = (w && b ? `${short(w)} vs ${short(b)}` : "Pick two models") +
+  $("setup-summary").textContent = (w && b ? `${shortName(w)} vs ${shortName(b)}` : "Pick two models") +
     ` · ${$("start-pos").value === "standard" ? "from the start" : "from mid-game"} · ${n} moves · ≤${maxRequests} requests` + (total != null ? ` · ≤$${total.toFixed(4)}` : "");
 }
 
@@ -419,7 +705,9 @@ async function sampleLoop() {
       await sleep(spectator ? 400 : me.i ? 1800 : 600);
       if (sample !== me || me.status !== "running") return;
       const s = me.steps[me.i++];
-      me.transcript.push({ kind: "line", color: s.color, san: s.san, text: s.text, fact: s.fact });
+      me.transcript.push({ kind: "line", color: s.color, san: s.san, text: s.text, fact: s.fact, fen: s.fen,
+                           last_move: s.last_move, points: s.points, check: s.check, mate: s.mate,
+                           stamp: s.stamp, reason: s.reason });
       if (me.i === me.steps.length) {
         me.status = "over"; me.result = "Move limit reached (sample replay)";
         me.transcript.push({ kind: "status", text: me.result });
@@ -490,6 +778,15 @@ function attachCombo(input) {
   });
 }
 
+async function beginMatch(white, black, tone, moves, startPos, voiceWhite, voiceBlack) {
+  $("white").value = white; $("black").value = black;
+  sample = null; hold = false; resetVote(); $("export-note").textContent = "";
+  try {
+    game = await api("POST", "/api/match", { white, black, tone, full_moves: moves, start: startPos,
+                                         voice_white: voiceWhite, voice_black: voiceBlack });
+  } catch (e) { $("setup-err").textContent = e.message; return; }
+  $("setup").open = false; render(); $("pause").focus(); loop();
+}
 $("start").onclick = async () => {
   $("setup-err").textContent = "";
   if (!$("white").value.trim() || !$("black").value.trim()) {
@@ -497,12 +794,14 @@ $("start").onclick = async () => {
     $($("white").value.trim() ? "black" : "white").focus(); return;
   }
   if (!fullMoves()) { $("setup").open = true; $("setup-err").textContent = `Move limit must be 1 to ${CFG.max_full_moves} full moves.`; $("moves").focus(); return; }
-  sample = null; hold = false; resetVote();
-  try {
-    game = await api("POST", "/api/match", { white: $("white").value.trim(), black: $("black").value.trim(), tone: $("tone").value, full_moves: fullMoves(), start: $("start-pos").value,
-                                         voice_white: $("voice-white").value, voice_black: $("voice-black").value });
-  } catch (e) { $("setup-err").textContent = e.message; return; }
-  $("setup").open = false; render(); $("pause").focus(); loop();
+  await beginMatch($("white").value.trim(), $("black").value.trim(), $("tone").value, fullMoves(), $("start-pos").value,
+                   $("voice-white").value, $("voice-black").value);
+};
+$("rematch").onclick = async () => {
+  if (!game || game.status !== "over") return;
+  stopSpeech();
+  await beginMatch(game.black, game.white, game.tone, game.full_moves, game.start || "midgame",
+                   game.voices.Black, game.voices.White);
 };
 
 $("sample").onclick = async () => {
@@ -531,7 +830,7 @@ $("stop").onclick = async () => {
   if (sample) { sample.status = "over"; sample.result = "Stopped by viewer (sample replay)"; sample.transcript.push({ kind: "status", text: sample.result }); render(); $("new").focus(); return; }
   game = await api("POST", `/api/match/${game.id}/stop`); render(); $("new").focus();
 };
-$("new").onclick = () => { stopSpeech(); game = null; sample = null; render(); $("turn").textContent = "Ready."; $("start").focus(); };
+$("new").onclick = () => { stopSpeech(); game = null; sample = null; $("export-note").textContent = ""; render(); $("turn").textContent = "Ready."; $("start").focus(); };
 
 document.querySelectorAll("input[name=vote]").forEach(r => r.onchange = async () => {
   if (sample) { $("vote-note").textContent = `Banter vote: ${r.value}. (Sample replay; not saved.)`; return; }
@@ -541,12 +840,24 @@ document.querySelectorAll("input[name=vote]").forEach(r => r.onchange = async ()
 
 $("copy").onclick = async () => {
   const entries = sample ? sample.transcript : game.transcript;
-  const head = sample ? "AI Chess Clean, sample replay (not live)" : `AI Chess Clean: ${game.white} (White) vs ${game.black} (Black)`;
+  const src = exportSource();
+  const head = sample ? "AI Chess Clean, sample replay (not live)" : `AI Chess Clean: ${src.whiteName} (White, ${game.white}) vs ${src.blackName} (Black, ${game.black})`;
   const vote = document.querySelector("input[name=vote]:checked").value;
-  const text = [head, ...entries.map(e => e.kind === "line" ? `${e.color} ${e.san}: ${e.text}${e.fact ? `\n   (${e.fact})` : ""}` : `[${e.text}]`), `Banter vote: ${vote}`].join("\n");
+  const pick = payoffOf(entries);
+  const lines = [head, ...entries.map(e => {
+    if (e.kind !== "line") return `[${e.text}]`;
+    const stamp = e.stamp ? ` [${e.stamp}${e.stamp === "CAUGHT" && e.reason ? ": " + e.reason : ""}]` : "";
+    return `${e.color} ${e.san}: ${e.text}${stamp}${e.fact ? `\n   (${e.fact})` : ""}`;
+  })];
+  if (pick) lines.push(`Moment of the match: ${pick.color} ${pick.san} — “${pick.text}”`);
+  lines.push(`Banter vote: ${vote}`, "Vote in comments: White / Black / Tie — who won the banter?",
+             "Remix it: run the same pairing again, swap colors, or pick the next two models.");
+  const text = lines.join("\n");
   try { await navigator.clipboard.writeText(text); $("copy-note").textContent = "Copied."; }
   catch { $("copy-note").textContent = "Copy failed; select the transcript text instead."; }
 };
+$("clip").onclick = () => { exportClip(); };
+$("card").onclick = () => { exportCard(); };
 
 for (const id of ["white", "black"]) attachCombo($(id));
 $("tone").replaceChildren(...Object.keys(CFG.tones).map(k => Object.assign(el("option"), { value: k, textContent: { playful: "Playful (PG)", sharp: "Sharp (PG-13)", own: "Model's own voice" }[k] || k })));
