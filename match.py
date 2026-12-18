@@ -43,7 +43,7 @@ TONES = {
     "noir": "Noir detective, PG-13: hard-boiled narration that treats the board facts as clues in a case.",
     "naturalist": "Nature documentary narrator, PG: calm, amused wildlife metaphors as pieces hunt, flee, and expose weaknesses.",
     "lawyer": "Courtroom lawyer, PG-13: an evidence-based closing argument built only from the board facts given.",
-    "chef": "Chess chef, PG: a cooking-battle taunt where captures, checks, and the Fried Liver position are ingredients.",
+    "chef": "Chess chef, PG: a cooking-battle taunt where captures, checks, and sacrifices are ingredients.",
     "trailer": "Epic movie-trailer announcer, PG: grave stakes, dramatic pauses, and a promised reckoning this game only.",
     "philosopher": "Stoic philosopher, PG: serene one-line reflections on risk, patience, and the opponent's choices.",
     "herald": "Royal herald and town crier, PG: proclaims each move as a public decree and broadcasts every capture as scandalous news from this game.",
@@ -262,6 +262,14 @@ def move_facts(board: chess.Board) -> str:
 
 
 PIECE_TYPES_BY_NAME = {name: pt for pt, name in PIECE_NAMES.items()}
+# ponytail: standard set sizes; a promoted piece can hide an earlier loss. Count real captures if that ever matters.
+START_COUNT = {chess.PAWN: 8, chess.KNIGHT: 2, chess.BISHOP: 2, chess.ROOK: 2, chess.QUEEN: 1}
+_FUTURE = re.compile(r"\b(will|\w+'ll|gonna|going to|about to|next|soon|can|could|would|might|wants? to|threat\w*|plans?)\b")
+
+
+def _hedged(text: str, start: int, end: int) -> bool:
+    """A threat or a plan near the claim ("I'll take your queen next") is not a claim about this move."""
+    return bool(_FUTURE.search(text[max(0, start - 30):end + 20]))
 
 
 def captured_type(board: chess.Board, move: chess.Move) -> int | None:
@@ -274,6 +282,8 @@ def fact_check(before: chess.Board, move: chess.Move, after: chess.Board, line: 
 
     Only falsifiable claims are judged: check/checkmate, captures, a piece being gone, and being up
     material. Lines with no such claim are UNCHECKED, never TRUE, so the stamp cannot overstate itself.
+    A wrong CAUGHT is worse than a miss, so threats, plans, "check" used as a verb ("check out"), and
+    claims about the speaker's own pieces are left UNCHECKED.
     Returns (stamp, plain reason). CAUGHT carries the first contradicted claim.
     """
     text = " " + " ".join(line.lower().split()) + " "
@@ -281,26 +291,35 @@ def fact_check(before: chess.Board, move: chess.Move, after: chess.Board, line: 
     captured = captured_type(before, move)
     if "checkmate" in text or "check mate" in text:
         claims.append((after.is_checkmate(), "checkmate claim"))
-    elif re.search(r"\bcheck\b", text):
+    elif ((m := re.search(r"(?<![-\w])check\b(?! (?:out|this|that|it|your|my|the|again|yourself)\b)", text))
+          and not _hedged(text, m.start(), m.end())):
         claims.append((after.is_check(), "check claim"))
     for m in re.finditer(r"\b(took|captured|takes|captures|take|eaten|ate|eat|snatched|grabbed)\b"
                          r"[^.]{0,30}?\b(pawn|knight|bishop|rook|queen|king)s?\b", text):
+        if _hedged(text, m.start(), m.end()):
+            continue
         pt = PIECE_TYPES_BY_NAME[m.group(2)]
         ok = captured == pt
         claims.append((ok, f"captured a {PIECE_NAMES[pt]}" if ok else f"no {PIECE_NAMES[pt]} was captured"))
     piece_alt = "|".join(PIECE_TYPES_BY_NAME)
-    gone: set[int] = set()
+    gone: dict[int, bool] = {}  # piece type -> True when the claim says none are left ("no rooks")
     for pat in (rf"\b(?:no|without|lost|loses|gone|down|dead)\b[^.]{{0,24}}?\b({piece_alt})s?\b",
                 rf"\b({piece_alt})s?\b[^.]{{0,18}}?\b(?:gone|down|dead|lost)\b"):
-        gone.update(PIECE_TYPES_BY_NAME[m.group(1)] for m in re.finditer(pat, text))
+        for m in re.finditer(pat, text):
+            if re.search(r"\b(my|i|our|we)\b", m.group(0)):
+                continue  # about the speaker's own pieces
+            pt = PIECE_TYPES_BY_NAME[m.group(1)]
+            gone[pt] = gone.get(pt, False) or m.group(0).split()[0] in ("no", "without")
     for pt in sorted(gone):
-        name = PIECE_NAMES[pt]
+        name, left = PIECE_NAMES[pt], len(after.pieces(pt, after.turn))
         if pt == chess.KING:
             claims.append((False, "the king is still on the board"))
         elif captured == pt:
             claims.append((True, f"the {name} was captured"))
-        elif not after.pieces(pt, after.turn):
+        elif not left:
             claims.append((True, f"no {name}s remain"))
+        elif not gone[pt] and left < START_COUNT[pt]:
+            claims.append((True, f"a {name} was lost earlier"))
         else:
             claims.append((False, f"a {name} is still on the board"))
     if re.search(r"\bup material\b", text):
@@ -319,7 +338,7 @@ def fact_check(before: chess.Board, move: chess.Move, after: chess.Board, line: 
 
 def commentary(before: chess.Board, after: chess.Board, move: chess.Move, san: str,
                sans: list[str], stamp: str = "") -> str:
-    """One sports-broadcast line per accepted move, from engine facts and played history only.
+    """One sports-broadcast line per accepted move, from engine facts and the order of play only.
 
     `sans` includes the current move as its last entry. Deterministic and provider-free, so the
     broadcaster never invents a claim the board cannot support.
@@ -328,23 +347,20 @@ def commentary(before: chess.Board, after: chess.Board, move: chess.Move, san: s
     w = sum(POINTS[p.piece_type] for p in after.piece_map().values() if p.color)
     b = sum(POINTS[p.piece_type] for p in after.piece_map().values() if not p.color)
     lead = "Material is level" if w == b else f"{'White' if w > b else 'Black'} leads by {abs(w - b)} on material"
-    own_prev = sans[-3] if len(sans) >= 3 else None
     opp_prev = sans[-2] if len(sans) >= 2 else None
     taken = captured_type(before, move)
     opp_king = after.king(not before.turn)
     pressure = len(after.attackers(before.turn, opp_king)) if opp_king is not None else 0
     if after.is_checkmate():
-        text = f"Checkmate with {san}! {color} ends the show, and the whole build-up since {sans[0]} pays off."
+        text = f"Checkmate with {san}! {color} ends the show."
     elif move.promotion:
         text = f"{san} — promotion! {color} crowns the pawn and changes the endgame math at once. {lead}."
     elif after.is_check():
-        reply = f" after {opp_prev}" if opp_prev else ""
-        setup = f" The setup was {own_prev} two plies ago, and now the check lands." if own_prev else ""
-        text = f"{san} gives check! {color} strikes back{reply}.{setup} {lead}."
+        reply = f" right after {opp_prev}" if opp_prev else ""
+        text = f"{san} gives check{reply}! The king has to deal with it now. {lead}."
     elif taken:
-        payoff = f" It cashes in the idea from {own_prev}." if own_prev else ""
         headline = "Huge blow" if POINTS[taken] >= 3 else "Clean grab"
-        text = f"{headline} — {san} removes the {PIECE_NAMES[taken]}.{payoff} {lead}."
+        text = f"{headline} — {san} removes the {PIECE_NAMES[taken]}. {lead}."
     elif before.is_castling(move):
         danger = f" while {opp_prev} still hangs in the air" if opp_prev else ""
         text = f"{san} castles. {color} tucks the king away{danger} — safety first, then the fight."
@@ -353,8 +369,7 @@ def commentary(before: chess.Board, after: chess.Board, move: chess.Move, san: s
     else:
         starters = [f"Steady stuff from {color}: {san}.", f"Not flashy, but pointed — {san}.",
                     f"{color} keeps the squeeze with {san}.", f"A quiet move with intent: {san}."]
-        follow = (f"It answers {opp_prev} and keeps the idea from {own_prev} alive." if own_prev
-                  else f"It answers {opp_prev} directly.")
+        follow = f"It comes in reply to {opp_prev}."
         press = " Two attackers now press that king." if pressure >= 2 else ""
         text = f"{starters[len(sans) % 4]} {follow}{press} {lead}."
     if stamp == "CAUGHT":
@@ -658,7 +673,9 @@ class Match:
                     self.log(f"Late reply from {model} discarded (match was stopped).")
                     return
                 if error is not None:
-                    self.status, self.pause_reason = "paused", "provider"
+                    if self.status != "pausing":
+                        self.pause_reason = "provider"
+                    self.status = "paused"
                     self.log(f"Paused: provider error for {model}: {error}")
                     return
                 try:
@@ -734,13 +751,14 @@ class Match:
 
     def pause(self) -> None:
         with self.lock:
-            if self.status == "running":
+            # A viewer Pause can arrive just after the turn failed.
+            if self.status in ("running", "paused"):
                 self.status = "pausing" if self.inflight else "paused"
                 self.pause_reason = "viewer"
 
     def resume(self, auto: bool = False) -> None:
         with self.lock:
-            if auto and (self.status != "paused" or self.pause_reason == "viewer"):
+            if auto and (self.status != "paused" or self.pause_reason not in ("invalid", "provider")):
                 return  # auto-resume only undoes failure pauses, never the viewer's own Pause
             if self.status in ("paused", "pausing"):
                 if auto:

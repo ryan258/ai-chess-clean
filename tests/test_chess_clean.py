@@ -335,6 +335,22 @@ def test_auto_resume_undoes_failure_pauses_only(client):
     assert g["status"] == "running" and play(client, g).json()["sans"] == ["Nxf7"]
 
 
+@pytest.mark.parametrize("timing", ["during", "after"])
+def test_viewer_pause_wins_provider_error_race(timing):
+    game = m.Match("a", "b")
+    script = Script([m.ProviderError("offline")],
+                    during=(lambda n: game.pause()) if timing == "during" else None)
+    game.play_turn(0, script)
+    if timing == "after":
+        game.pause()
+    game.resume(auto=True)
+    assert game.status == "paused" and game.pause_reason == "viewer"
+    assert game.requests_used == 1 and game.ply == 0 and not game.inflight
+    assert any("offline" in entry["text"] for entry in game.transcript)
+    game.resume()
+    assert game.status == "running" and game.pause_reason is None
+
+
 def test_provider_error_pause_is_auto_resumable():
     game = m.Match("a", "b")
     game.play_turn(0, Script([m.ProviderError("HTTP 429: rate limited")]))
@@ -374,6 +390,15 @@ def test_fact_check_stamps_explicit_claims_only():
     assert m.fact_check(before, move, board, "I took your queen.")[0] == "CAUGHT"
     assert m.fact_check(before, move, board, "Check. Your king walks.")[0] == "CAUGHT"
     assert m.fact_check(before, move, board, "Fried Liver, served hot.") == ("UNCHECKED", "")
+    # A wrong CAUGHT is worse than a miss: verbs, threats, and own-piece claims stay unchecked.
+    for line in ("Check out my knight.", "I will take your queen next move.", "I lost my knight for this."):
+        assert m.fact_check(before, move, board, line) == ("UNCHECKED", ""), line
+    one_knight = chess.Board("r1bqkb1r/pppp1ppp/5n2/4p3/4P3/5N2/PPPP1PPP/RNBQKB1R w KQkq - 0 4")
+    quiet = one_knight.parse_san("d4")
+    pre = one_knight.copy()
+    one_knight.push(quiet)
+    assert m.fact_check(pre, quiet, one_knight, "You are down a knight.") == ("TRUE", "a knight was lost earlier")
+    assert m.fact_check(pre, quiet, one_knight, "You have no knights.")[0] == "CAUGHT"
 
 
 def test_prompt_asks_for_one_short_punchline(client):
@@ -487,11 +512,11 @@ def test_commentary_is_history_aware_and_engine_true(client):
     caught = commentary_for(chess.Board(m.START_FEN), ["Nxf7"], "CAUGHT")[0]
     assert "Booth review flags" in caught
     check = commentary_for(chess.Board(m.START_FEN), ["Nxf7", "Kxf7", "Qf3+"])[-1]
-    assert "gives check" in check and "setup was Nxf7 two plies ago" in check
+    assert "gives check right after Kxf7" in check and "two plies ago" not in check
     mate = commentary_for(chess.Board(), ["e4", "e5", "Bc4", "Nc6", "Qh5", "Nf6", "Qxf7#"])[-1]
     assert mate.startswith("Checkmate with Qxf7#")
     quiet = commentary_for(chess.Board(), ["e4", "e5", "Nf3", "Nc6", "Bb5"])[-1]
-    assert "answers Nc6" in quiet and "idea from Nf3" in quiet
+    assert "in reply to Nc6" in quiet and "idea from" not in quiet
 
     steps = client.get("/api/sample").json()
     assert all(s["commentary"] for s in steps) and "gives check" in steps[2]["commentary"]
