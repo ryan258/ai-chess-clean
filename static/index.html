@@ -235,7 +235,7 @@
       <div id="continue-row" class="row" style="margin-top:10px" hidden>
         <span class="note" style="margin:0">Continue for</span>
         <input id="extra-moves" type="number" min="1" max="25" step="1" value="6" inputmode="numeric" style="width:84px" aria-label="Extra full moves">
-        <span class="note" style="margin:0">more full moves</span>
+        <span id="continue-cost" class="note" style="margin:0">more full moves</span>
         <button id="continue-match" type="button" class="primary">Continue match</button>
         <span id="continue-note" class="note" style="margin:0" role="alert"></span>
       </div>
@@ -283,7 +283,6 @@ let catalog = {};            // id -> {prompt, completion}
 let game = null;             // live match view from the server
 let viewIdx = null; // transcript index shown on the board, or null for live
 let sample = null;           // {steps, i, status, transcript, result}
-let looping = false;
 
 // Spectator mode: live lines are voiced by HeyGen Voice Turbo (free) through the server; sample replay
 // and failures use the browser's own voice. One line plays at a time and the match waits for it to end,
@@ -373,7 +372,7 @@ function exportSource() {
     const lines = sample.steps.map(entry => ({ entry, index: null }));
     return { lines, isSample: true, whiteName: "White (scripted)", blackName: "Black (scripted)",
              whiteId: "", blackId: "", startFen: CFG.start_fen,
-             startLabel: CFG.positions.midgame.label, resultText: sample.result || "Move limit reached (sample replay)",
+             startLabel: CFG.positions.midgame.label, standard: false, resultText: sample.result || "Move limit reached (sample replay)",
              finalFen: lines.length ? lines[lines.length - 1].entry.fen : CFG.start_fen,
              finalLast: lines.length ? lines[lines.length - 1].entry.last_move : null };
   }
@@ -384,7 +383,8 @@ function exportSource() {
            whiteName: game.white_name || shortName(game.white), blackName: game.black_name || shortName(game.black),
            whiteId: game.white, blackId: game.black,
            startFen: CFG.positions[game.start || "midgame"].fen,
-           startLabel: CFG.positions[game.start || "midgame"].label, resultText: game.result || "",
+           startLabel: CFG.positions[game.start || "midgame"].label, standard: game.start === "standard",
+           resultText: game.result || "",
            finalFen: game.fen, finalLast: game.last_move };
 }
 const slug = s => (s || "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "match";
@@ -465,7 +465,7 @@ function drawFrame(ctx, src, frame) {
   const top = 585;
   if (frame.mode === "hook") {
     ctx.fillStyle = "#f2ebdd"; ctx.font = "800 34px ui-serif, Georgia, serif";
-    ctx.fillText("Two models. One sharp mid-game.", W / 2, top + 10);
+    ctx.fillText(src.standard ? "Two models. One game of chess." : "Two models. One sharp mid-game.", W / 2, top + 10);
     ctx.font = "700 23px ui-serif, Georgia, serif"; ctx.fillStyle = "#e8dcc0";
     ctx.fillText("Who wins the chess?", W / 2, top + 70);
     ctx.fillText("Who wins the banter?", W / 2, top + 106);
@@ -713,11 +713,6 @@ function renderTranscript(entries, typing) {
   const lastLine = entries.map(e => e.kind).lastIndexOf("line");
   const viewed = viewedEntry(entries);
   const items = entries.flatMap((e, i) => {
-    if (e.kind === "commentary") {
-      const li = el("li", "commentary");
-      li.append(el("span", "comm-label", `Broadcast${e.san ? " · " + e.san : ""}`), el("span", "comm-text", e.text));
-      return [li];
-    }
     if (e.kind !== "line") return [el("li", "status", e.text)];
     const li = el("li", `bubble ${e.color}${i === lastLine ? " latest" : ""}${viewed && i === viewIdx ? " viewed" : ""}`);
     li.dataset.i = i;
@@ -769,7 +764,9 @@ function setControls(status, mode) {
   // One row of buttons: only the ones that apply right now are shown.
   for (const id of ["pause", "resume", "stop"]) $(id).hidden = !busy;
   for (const id of ["start", "sample"]) $(id).hidden = busy;
-  $("pause").disabled = status !== "running";
+  // Pause also works during an auto-resume wait: the server turns the failure pause into a viewer pause.
+  const autoWait = mode === "live" && status === "paused" && autoResume && game && game.pause_reason && game.pause_reason !== "viewer";
+  $("pause").disabled = status !== "running" && !autoWait;
   $("resume").disabled = status !== "paused";
   $("stop").disabled = !busy;
   $("start").disabled = !CFG.live;
@@ -784,6 +781,18 @@ function showResult(text) {
   $("rematch").hidden = !(game && game.status === "over"); // rematch only makes sense for a finished live match
   $("continue-row").hidden = !(game && game.status === "over" && game.result === "Move limit reached");
   if (!game) $("continue-note").textContent = "";
+  showContinueCost();
+}
+function showContinueCost() { // what the extra moves can cost, before the viewer commits to them
+  if (!game) return;
+  const extra = Number($("extra-moves").value);
+  if (!Number.isInteger(extra) || extra < 1 || extra > 25) { $("continue-cost").textContent = "more full moves"; return; }
+  const comm = game.commentator && game.commentator_mode !== "off" ? game.commentator : null;
+  const per = id => catalog[id] ? extra * 2 * (CFG.input_tokens * catalog[id].prompt + CFG.output_tokens * catalog[id].completion) : null;
+  const costs = [game.white, game.black, ...(comm ? [comm] : [])].map(per);
+  $("continue-cost").textContent = `more full moves · up to ${extra * 4} more requests` +
+    (comm ? ` + ${extra * 2} commentator calls` : "") +
+    (costs.includes(null) ? "" : ` · ≤$${costs.reduce((a, b) => a + b, 0).toFixed(4)}`);
 }
 function showMoment(entries) {
   const list = entries || [], pick = payoffOf(list);
@@ -1031,6 +1040,7 @@ $("start").onclick = async () => {
                    $("commentator-tone").value || "sports", $("commentator-text").value.trim() || null,
                    $("voice-commentator").value || "gareth", $("commentator-mode").value || "every");
 };
+$("extra-moves").addEventListener("input", showContinueCost);
 $("continue-match").onclick = async () => {
   if (!game || game.status !== "over" || game.result !== "Move limit reached") return;
   const extra = Number($("extra-moves").value);
@@ -1101,7 +1111,6 @@ $("copy").onclick = async () => {
   const vote = document.querySelector("input[name=vote]:checked").value;
   const pick = payoffOf(entries);
   const lines = [head, ...entries.map(e => {
-    if (e.kind === "commentary") return `Commentary: ${e.text}`;
     if (e.kind !== "line") return `[${e.text}]`;
     const stamp = e.stamp ? ` [${e.stamp}${e.stamp === "CAUGHT" && e.reason ? ": " + e.reason : ""}]` : "";
     return `${e.color} ${e.san}: ${e.text}${stamp}${e.fact ? `\n   (${e.fact})` : ""}${e.commentary ? `\n   Commentary: ${e.commentary}` : ""}`;
