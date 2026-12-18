@@ -5,7 +5,9 @@ Production-quality personal tool: local, single-user, one command to start (`./r
 - Files: `match.py` (rules, captions, prompt, turn loop, start positions, sample replay), `openrouter.py` (catalog filter, chat calls, HeyGen speech as PCM→WAV; stdlib only), `app.py` (FastAPI routes, token + Origin + host guard), `static/index.html` (whole UI), `tests/` (offline; a fixture blocks the network).
 - python-chess owns the position, legality and result. Model text is untrusted: render it with `textContent` only.
 - Each match's cap is `Match.max_requests` (4 per full move; 1–50 full moves). Every dispatched attempt counts, retries included; never dispatch past it. Auto-resume only undoes `invalid`/`provider` pauses, never a viewer Pause.
-- Speech: `POST /api/match/{id}/speak/{index}` voices accepted transcript lines only, at most once each (cached per match).
+- Commentator: optional broadcaster model, at most one call per accepted move (`Match.max_commentary`), counted apart from the player cap; any failure falls back to engine templates. `POST /api/match/{id}/extend` continues a move-limit finish for 1–25 full moves and grows both budgets.
+- Fact-check stamps (`match.fact_check`): a wrong CAUGHT is worse than a miss. Engine commentary templates state facts and order of play only.
+- Speech: `POST /api/match/{id}/speak/{index}` and `/commentary-speak/{index}` voice accepted transcript lines and their commentary only, at most once each (cached per match).
 - Tests and startup make zero provider requests. Live (paid) matches only when Ryan asks.
 - The key lives only in the gitignored `.env`. Never log it, send it to the browser, or commit it.
 - No persistence, tournaments, rankings, archives, or engine analysis in v1 (see spec "Leave in the original").

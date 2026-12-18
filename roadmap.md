@@ -1,6 +1,6 @@
 # Roadmap
 
-Status as of 2026-12-12. Spec and decisions: [spec.md](spec.md).
+Status as of 2026-12-18. Spec and decisions: [spec.md](spec.md).
 
 ## v1: done
 
@@ -25,6 +25,8 @@ Confirmed user checks (2026-12-12, reported by the owner):
 - Export share card: PNG inspected visually. Final board, official result, moment quote with TRUE stamp, and the comments vote pill all fit with no overlap.
 - Export clip: user confirmed working for the silent sample and for the live path.
 - Bounded live check (1 full move, Haiku vs DeepSeek, Spectator mode on, Auto-resume off): user reported all good for character names, short punchlines, stamps, audible recorded voices in the exported clip, and rematch with colors swapped.
+
+Review pass (2026-12-18, not yet live-checked): a viewer Pause now wins a race with a provider error and works during an auto-resume wait; the fact-check leaves threats, plans, "check" used as a verb, and own-piece claims UNCHECKED, and accepts "down a knight" when one was lost earlier; engine commentary states facts and order of play only (no "cashes in the idea from"); the clip hook frame names the real start; Continue shows the extra requests and worst-case cost. Automated suite: 49 passed.
 
 ## Open
 

@@ -1,3 +1,7 @@
+Project rules (personal-tool intent, spend and key guards, what is out of scope) live in AGENTS.md:
+
+@AGENTS.md
+
 <!-- gitnexus:start -->
 # GitNexus — Code Intelligence
 

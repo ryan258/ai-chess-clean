@@ -20,13 +20,13 @@ Each match makes at most 4 player requests per full move (one attempt plus one r
 ## Toggles
 
 - **Spectator mode:** reads each line and broadcast commentary aloud with HeyGen Voice Turbo (free, via OpenRouter), one line at a time so the sides never talk over each other. Pick a voice for White, Black, and Commentator in Match setup. If a voice request fails, or during Sample replay, the browser's own voice is used.
-- **Auto-resume:** retries automatically after an invalid-reply or provider-error pause (1.2 s and 5 s later). It never undoes your own Pause, and the request cap still holds.
+- **Auto-resume:** retries automatically after an invalid-reply or provider-error pause (1.2 s and 5 s later). It never undoes your own Pause (including pressing Pause during an auto-resume wait), and the request cap still holds.
 
 Choices (toggles, move limit, start position, voices) are remembered in the browser.
 
 ## After the match
 
-The result card shows the chess result, the moment of the match (the biggest capture, mate, or check), a separate banter vote (White, Black, Tie, Unjudged) that never changes the result, and **Copy transcript**. When a match ends at the move limit, you can continue it for 1–25 extra full moves. You can also scrub through move history on the board and see captured pieces with material advantage (`+N`). Every line also carries an engine fact-check stamp (TRUE, CAUGHT LYING, or UNCHECKED) next to its caption.
+The result card shows the chess result, the moment of the match (the biggest capture, mate, or check), a separate banter vote (White, Black, Tie, Unjudged) that never changes the result, and **Copy transcript**. When a match ends at the move limit, you can continue it for 1–25 extra full moves; the Continue row previews the added requests, commentator calls, and worst-case cost before you commit. You can also scrub through move history on the board and see captured pieces with material advantage (`+N`). Every line also carries an engine fact-check stamp (TRUE, CAUGHT LYING, or UNCHECKED) next to its caption—checking explicit board claims only and leaving threats, plans, and own-piece references UNCHECKED.
 
 To share a match, use **Export clip** (a vertical captioned WebM replay with the Spectator voices for live matches, timed captions for the silent sample) or **Export share card** (a vertical PNG with the final board, the moment of the match, and a "Vote in comments" prompt). **Rematch, colors swapped** starts the same pairing again with colors exchanged. Nothing is saved across restarts: exports are downloads you choose to make, not an archive.
 

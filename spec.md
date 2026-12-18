@@ -104,3 +104,17 @@ Failure modes found, and the guard chosen for each:
 
 - Match setup has a **Start position** picker: *Sharp mid-game (Fried Liver)* (default, remembered in the browser) or *Standard opening*. This relaxes pre-mortem guard #1, which fixed the mid-game start when the move limit was locked at 6; with an adjustable limit, a full game from move 1 is a reasonable choice.
 - The board preview, preflight, setup summary, and the match's first transcript line show the chosen start. Sample replay still starts from the mid-game position.
+
+## Shareable outputs, broadcaster, and continuation (2026-12-12, recorded 2026-12-18)
+
+Built after the sections above; details and checks are in [roadmap.md](roadmap.md). Where this section differs from earlier wording, this section wins.
+
+- **Exports and rematch are in.** Export clip, Export share card, and Rematch with colors swapped were built here, so "Leave in the original" no longer covers color-swapped comparisons or exports, and Copy transcript is not the only export. Matches are still not saved; exports are downloads.
+- **Ceilings:** a line is truncated at 480 characters (was ~280); each request has a hard 1000 output tokens and the cost estimate assumes 6000 input tokens (was ~300 output).
+- **Prompt context:** full move history, the last 6 lines of dialogue, a pieces list, material, and an engine strategy brief (was "recent moves").
+- **Tones:** a 42-tone library chosen per side, with editable character instructions (was one selector, default Playful).
+- **Fact-check stamps:** every accepted line is stamped TRUE, CAUGHT LYING, or UNCHECKED by the engine. A wrong CAUGHT is worse than a miss, so threats, plans, "check" used as a verb, and claims about the speaker's own pieces stay UNCHECKED.
+- **Commentator:** optional broadcaster model (8 personalities, 4 frequency modes, editable prompt), at most one call per accepted move on its own budget, shown in preflight. Engine templates are the default and the fallback; they state facts and order of play only.
+- **Speech:** with commentary voiced, a match makes at most 4 speech requests per full move (was 12 per match).
+- **Continuation:** a match that ends at the move limit can be continued for 1–25 more full moves; the request cap grows by 4 per extra full move, and the Continue row shows the added requests and worst-case cost first.
+- **Pause:** a viewer Pause always wins over a failure pause, including during an auto-resume wait.
