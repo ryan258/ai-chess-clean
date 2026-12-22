@@ -264,12 +264,30 @@ def move_facts(board: chess.Board) -> str:
 PIECE_TYPES_BY_NAME = {name: pt for pt, name in PIECE_NAMES.items()}
 # ponytail: standard set sizes; a promoted piece can hide an earlier loss. Count real captures if that ever matters.
 START_COUNT = {chess.PAWN: 8, chess.KNIGHT: 2, chess.BISHOP: 2, chess.ROOK: 2, chess.QUEEN: 1}
-_FUTURE = re.compile(r"\b(will|\w+'ll|gonna|going to|about to|next|soon|can|could|would|might|wants? to|threat\w*|plans?)\b")
+_HEDGE = re.compile(r"\b(will|\w+'ll|gonna|going to|about to|next|soon|can|could|would|might|wants?|threat\w*|plans?"
+                    r"|not|never|cannot|\w+n't|almost|nearly|if|when|until|unless|yet|coming|thought|think|wish|dream\w*"
+                    r"|imagine|pretend|call|try|tried|trying)\b")
+
+# Only these plain statements can be CAUGHT; looser wording can earn a TRUE but never a CAUGHT.
+_PIECE = r"(pawn|knight|bishop|rook|queen)s?\b(?!['-])"
+_OPEN = r"(?:^|[.!?;] ?)"  # start of a sentence
+_STOP = r"(?= ?(?:[.,!;]|$))(?!, please)(?!\.\.)"
+_ENDS = r"(?= ?(?:[.,!;]|$)| (?:and|but|so|now|already|again)\b)"  # the claim is complete, not "queen safety"
+_SAYS_MATE = re.compile(rf"(?:{_OPEN}|\b(?:that's|this is|it's) )check ?mate{_STOP}")
+_SAYS_CHECK = re.compile(rf"(?:{_OPEN}|\b(?:that's|this is|it's|you're in|you are in|your king is in) )check{_STOP}")
+_SAYS_TOOK = re.compile(rf"(?:{_OPEN}|\bi(?:'ve)? )(?:just |already )?(?:took|take|captured|capture|ate|snatched|grabbed) "
+                        rf"(?:(?:your|the|a|another|that) )?(?:\w+ )?{_PIECE}{_ENDS}")
+_SAYS_GONE = re.compile(rf"(?:{_OPEN}|\byour (?:\w+ )?){_PIECE} (?:(?:is|are|got) )?(?:just |already )?"
+                        rf"(?:gone|captured|taken|eaten)\b{_ENDS}")
+_SAYS_DOWN = re.compile(rf"\byou(?:'re| are) (?:already |now )?down (?:a|your|one) {_PIECE}")
+_SAYS_NONE = re.compile(rf"\byou(?:'ve| have)(?: got)? no {_PIECE}(?= ?(?:left\b|[.,!;]|$))")
 
 
-def _hedged(text: str, start: int, end: int) -> bool:
-    """A threat or a plan near the claim ("I'll take your queen next") is not a claim about this move."""
-    return bool(_FUTURE.search(text[max(0, start - 30):end + 20]))
+def _hedged(text: str, end: int) -> bool:
+    """True when the sentence holding text[:end] is a question, plan, negation, or daydream, not a plain statement."""
+    start = max(text.rfind(c, 0, end) for c in ".!?;") + 1
+    stop = re.search(r"[.!?;]|$", text[end:])
+    return stop.group() == "?" or bool(_HEDGE.search(text[start:end + stop.start()]))
 
 
 def captured_type(board: chess.Board, move: chess.Move) -> int | None:
@@ -282,58 +300,56 @@ def fact_check(before: chess.Board, move: chess.Move, after: chess.Board, line: 
 
     Only falsifiable claims are judged: check/checkmate, captures, a piece being gone, and being up
     material. Lines with no such claim are UNCHECKED, never TRUE, so the stamp cannot overstate itself.
-    A wrong CAUGHT is worse than a miss, so threats, plans, "check" used as a verb ("check out"), and
-    claims about the speaker's own pieces are left UNCHECKED.
+    A wrong CAUGHT is worse than a miss, so only plain statements (the _SAYS_ patterns) can be CAUGHT.
+    Answers to the opponent, earlier captures, questions, plans, idioms, and claims about the speaker's
+    own pieces are left UNCHECKED.
     Returns (stamp, plain reason). CAUGHT carries the first contradicted claim.
     """
-    text = " " + " ".join(line.lower().split()) + " "
-    claims: list[tuple[bool, str]] = []
+    text = " ".join(line.lower().replace("’", "'").split())
     captured = captured_type(before, move)
-    if "checkmate" in text or "check mate" in text:
-        claims.append((after.is_checkmate(), "checkmate claim"))
-    elif ((m := re.search(r"(?<![-\w])check\b(?! (?:out|this|that|it|your|my|the|again|yourself)\b)", text))
-          and not _hedged(text, m.start(), m.end())):
-        claims.append((after.is_check(), "check claim"))
-    for m in re.finditer(r"\b(took|captured|takes|captures|take|eaten|ate|eat|snatched|grabbed)\b"
-                         r"[^.]{0,30}?\b(pawn|knight|bishop|rook|queen|king)s?\b", text):
-        if _hedged(text, m.start(), m.end()):
-            continue
-        pt = PIECE_TYPES_BY_NAME[m.group(2)]
-        ok = captured == pt
-        claims.append((ok, f"captured a {PIECE_NAMES[pt]}" if ok else f"no {PIECE_NAMES[pt]} was captured"))
-    piece_alt = "|".join(PIECE_TYPES_BY_NAME)
-    gone: dict[int, bool] = {}  # piece type -> True when the claim says none are left ("no rooks")
-    for pat in (rf"\b(?:no|without|lost|loses|gone|down|dead)\b[^.]{{0,24}}?\b({piece_alt})s?\b",
-                rf"\b({piece_alt})s?\b[^.]{{0,18}}?\b(?:gone|down|dead|lost)\b"):
-        for m in re.finditer(pat, text):
-            if re.search(r"\b(my|i|our|we)\b", m.group(0)):
-                continue  # about the speaker's own pieces
-            pt = PIECE_TYPES_BY_NAME[m.group(1)]
-            gone[pt] = gone.get(pt, False) or m.group(0).split()[0] in ("no", "without")
-    for pt in sorted(gone):
-        name, left = PIECE_NAMES[pt], len(after.pieces(pt, after.turn))
-        if pt == chess.KING:
-            claims.append((False, "the king is still on the board"))
-        elif captured == pt:
-            claims.append((True, f"the {name} was captured"))
-        elif not left:
-            claims.append((True, f"no {name}s remain"))
-        elif not gone[pt] and left < START_COUNT[pt]:
-            claims.append((True, f"a {name} was lost earlier"))
-        else:
-            claims.append((False, f"a {name} is still on the board"))
-    if re.search(r"\bup material\b", text):
+    left = {pt: len(after.pieces(pt, after.turn)) for pt in START_COUNT}
+    true: list[str] = []
+    false: list[str] = []
+
+    def said(pattern: re.Pattern) -> list[re.Match]:
+        return [m for m in pattern.finditer(text) if not _hedged(text, m.end())]
+
+    def judge(ok: bool, yes: str, no: str) -> None:
+        (true if ok else false).append(yes if ok else no)
+
+    if said(_SAYS_MATE):
+        judge(after.is_checkmate(), "checkmate claim", "checkmate claim")
+    elif said(_SAYS_CHECK):
+        judge(after.is_check(), "check claim", "check claim")
+    elif after.is_check() and said(re.compile(r"(?<!your )(?<![-\w])check\b(?! (?:out|this|that|it|your|my|the|again|yourself)\b)")):
+        true.append("check claim")
+
+    for m in said(_SAYS_TOOK):
+        pt = PIECE_TYPES_BY_NAME[m.group(1)]
+        if captured == pt or left[pt] >= START_COUNT[pt]:  # one lost earlier may be the one meant
+            judge(captured == pt, f"captured a {m.group(1)}", f"no {m.group(1)} was captured")
+    for pattern in (_SAYS_GONE, _SAYS_DOWN, _SAYS_NONE):
+        for m in said(pattern):
+            name = m.group(1)
+            pt = PIECE_TYPES_BY_NAME[name]
+            if pattern is _SAYS_NONE or not left[pt]:
+                judge(not left[pt], f"no {name}s remain", f"a {name} is still on the board")
+            elif captured == pt:
+                true.append(f"the {name} was captured")
+            else:
+                judge(left[pt] < START_COUNT[pt], f"a {name} was lost earlier", f"a {name} is still on the board")
+
+    for m in said(re.compile(r"\bup material\b")):
+        if re.search(r"\byou(?:'re| are)\b[^.!?;,]*$", text[:m.start()]):
+            continue  # about the opponent's material
         totals = {True: 0, False: 0}
         for piece in after.piece_map().values():
             totals[piece.color] += POINTS[piece.piece_type]
         diff = totals[before.turn] - totals[after.turn]
-        claims.append((diff > 0, "up material" if diff > 0 else "not up material" if diff == 0 else "down material"))
-    for ok, reason in claims:
-        if not ok:
-            return "CAUGHT", reason
-    if claims:
-        return "TRUE", claims[0][1]
-    return "UNCHECKED", ""
+        judge(diff > 0, "up material", "not up material" if diff == 0 else "down material")
+    if false:
+        return "CAUGHT", false[0]
+    return ("TRUE", true[0]) if true else ("UNCHECKED", "")
 
 
 def commentary(before: chess.Board, after: chess.Board, move: chess.Move, san: str,
@@ -666,6 +682,8 @@ class Match:
                 text, error = provider(model, messages), None
             except ProviderError as e:
                 text, error = None, str(e)
+            except Exception as e:  # e.g. a connection cut mid-reply; it must never leave the turn in flight
+                text, error = None, f"unexpected {type(e).__name__}"  # type only: the text could quote the key
             comm_messages, comm_text, comm_failed = None, "", False
             with self.lock:
                 self.inflight = False  # set True again below only when retrying
@@ -711,10 +729,9 @@ class Match:
             # Valid replies fall out of the lock here. Invalid and provider paths returned inside it.
             if comm_messages is not None:
                 try:
-                    raw_commentary = commentator_provider(self.commentator, comm_messages)
-                except ProviderError:
-                    raw_commentary = None
-                parsed_commentary = parse_commentary(raw_commentary)
+                    parsed_commentary = parse_commentary(commentator_provider(self.commentator, comm_messages))
+                except Exception:  # the move is already valid; no broadcaster failure may lose it or jam the turn
+                    parsed_commentary = None
                 if parsed_commentary:
                     comm_text = parsed_commentary
                 else:
