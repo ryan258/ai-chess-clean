@@ -1,5 +1,8 @@
 """Offline acceptance tests. A scripted provider stands in for OpenRouter; any real network call fails the run."""
+import http.client
 import json
+import shutil
+import subprocess
 import urllib.request
 from pathlib import Path
 
@@ -15,7 +18,7 @@ import openrouter
 @pytest.fixture(autouse=True)
 def no_network(monkeypatch):
     def boom(*a, **k):
-        raise AssertionError("a test tried to reach the network")
+        pytest.fail("a test tried to reach the network")  # not an Exception, so the turn loop can't swallow it
     monkeypatch.setattr(urllib.request, "urlopen", boom)
 
 
@@ -399,6 +402,109 @@ def test_fact_check_stamps_explicit_claims_only():
     one_knight.push(quiet)
     assert m.fact_check(pre, quiet, one_knight, "You are down a knight.") == ("TRUE", "a knight was lost earlier")
     assert m.fact_check(pre, quiet, one_knight, "You have no knights.")[0] == "CAUGHT"
+
+
+def stamp_after(sans, line):
+    board = chess.Board(m.START_FEN)
+    for san in sans:
+        before = board.copy()
+        move = board.push_san(san)
+    return m.fact_check(before, move, board, line)
+
+
+RAID = ["Nxf7", "Kxf7", "Qf3+", "Ke6", "Nc3"]  # Black to move next; Black took a knight, White took a pawn
+
+
+@pytest.mark.parametrize("plies, line", [
+    (4, "Nice check, but my king likes the fresh air."),
+    (4, "Your check bounced right off me."),
+    (4, "You call that a check?"),
+    (4, "Check, please."),
+    (4, "You took my pawn, so I took your knight."),
+    (4, "I took your knight, now I dare you to attack."),
+    (2, "You took my pawn and paid a knight."),
+    (5, "You took my knight, but your king is homeless."),
+    (5, "Checkmate is coming for you."),
+    (5, "No checkmate yet, but I smell it."),
+    (5, "Your king is going down."),
+    (5, "Your king has gone for a walk."),
+    (5, "Take a look at your naked king."),
+    (5, "I took your queen for a walk."),
+    (5, "There is no king safety left over there."),
+    (5, "You have no knight retreat worth the name."),
+    (5, "I lost a knight and gained your king's dignity."),
+    (5, "You’re up material, but your king is naked."),
+    (1, "Your rook has nowhere to hide, no queen can save it."),
+    (1, "When I am done, your queen is gone."),
+    (5, "I take queen safety seriously."),
+    (5, "I captured the queen side first."),
+    (5, "Your knight is gone from f6, so I strike."),
+])
+def test_fact_check_never_catches_replies_idioms_or_plans(plies, line):
+    assert stamp_after(RAID[:plies], line)[0] != "CAUGHT"
+
+
+@pytest.mark.parametrize("line", [
+    "I took your queen.", "Just took your lonely rook!", "Check.", "Nice try. That's check!", "Your king is in check.",
+    "Checkmate, darling.", "Your queen is gone.", "You have no rooks left.", "You're down a queen.",
+])
+def test_fact_check_still_catches_plain_false_claims(line):
+    assert stamp_after(["Nxf7"], line)[0] == "CAUGHT"
+
+
+@pytest.mark.parametrize("plies, line", [
+    (3, "Check. Your king walks."), (3, "Queen lands with check, enjoy the breeze."),
+    (2, "I took your knight."), (2, "Your knight is gone."), (2, "Up material and smiling."),
+])
+def test_fact_check_confirms_plain_true_claims(plies, line):
+    assert stamp_after(RAID[:plies], line)[0] == "TRUE"
+
+
+@pytest.mark.parametrize("error", [http.client.IncompleteRead(b"x"), ValueError("Invalid header value b'Bearer sk-secret'")])
+def test_unexpected_provider_failure_pauses_instead_of_jamming(error):
+    game = m.Match("a", "b")
+    game.play_turn(0, Script([error]))
+    assert game.status == "paused" and game.pause_reason == "provider" and not game.inflight
+    assert type(error).__name__ in game.transcript[-1]["text"] and "sk-secret" not in game.transcript[-1]["text"]
+    game.resume(auto=True)
+    game.play_turn(0, Script([reply("Nxf7")]))
+    assert game.sans == ["Nxf7"] and game.requests_used == 2
+
+
+@pytest.mark.parametrize("bad", [http.client.IncompleteRead(b"x"), [{"type": "text"}]])
+def test_unexpected_commentator_failure_keeps_the_move(bad):
+    game = m.Match("a", "b", commentator="c")
+    game.play_turn(0, Script([reply("Nxf7")]), Script([bad]))
+    assert game.sans == ["Nxf7"] and game.status == "running" and not game.inflight
+    assert any("Commentator call failed" in e.get("text", "") for e in game.transcript)
+
+
+def run_ui(start, end, script):
+    """Run one pure slice of the page's script in Node and return its JSON output."""
+    if not shutil.which("node"):
+        pytest.skip("node is not installed")
+    page = (Path(__file__).parent.parent / "static/index.html").read_text()
+    code = start + page.split(start, 1)[1].split(end, 1)[0]
+    out = subprocess.run(["node", "-e", f"{code}\n{script}"], capture_output=True, text=True, timeout=20)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+def test_captured_panel_names_real_pieces():
+    steps = [{**s, "kind": "line"} for s in m.sample_replay()]
+    got = run_ui("const CAP_VAL", "function renderCaptured",
+                 f"console.log(JSON.stringify(capturedUpTo({json.dumps(steps)}, 99, {json.dumps(m.START_FEN)})))")
+    assert got == {"by": {"White": ["n", "p"], "Black": ["R", "N", "P"]}, "pts": {"White": 4, "Black": 9}}
+
+
+def test_exported_line_shrinks_to_fit_and_keeps_its_punchline():
+    joke = " ".join(["word"] * 24 + ["PUNCHLINE"])
+    ctx = "const ctx = { set font(f) { this.px = +f.match(/(\\d+)px/)[1]; }, measureText(t) { return { width: t.length * this.px * .55 }; } };"
+    for text in (joke, "w" * 9 + " " + "word " * 93 + "END"):  # a normal joke, and one at the 480-character ceiling
+        got = run_ui("function wrapLines", "function rr(", ctx +
+                     f"const r = fitText(ctx, {json.dumps(text)}, 384, 146, 28, s => `700 ${{s}}px serif`); console.log(JSON.stringify(r))")
+        assert " ".join(got["lines"]) == text
+        assert len(got["lines"]) * got["step"] <= 146
 
 
 def test_prompt_asks_for_one_short_punchline(client):
