@@ -118,3 +118,11 @@ Built after the sections above; details and checks are in [roadmap.md](roadmap.m
 - **Speech:** with commentary voiced, a match makes at most 4 speech requests per full move (was 12 per match).
 - **Continuation:** a match that ends at the move limit can be continued for 1–25 more full moves; the request cap grows by 4 per extra full move, and the Continue row shows the added requests and worst-case cost first.
 - **Pause:** a viewer Pause always wins over a failure pause, including during an auto-resume wait.
+
+## Fix pass (2026-12-21)
+
+- **Start with prefilled models:** Start loads the model list when nobody has clicked a model field. Free models start at once; paid models show the worst-case cost first and need a second press.
+- **CAUGHT needs a plain statement:** only complete, direct claims about the board can be CAUGHT. Answers to the opponent, earlier captures, questions, plans, and idioms stay UNCHECKED, so some false claims are missed on purpose.
+- **Unexpected failures:** any unexpected error from a player model pauses like a provider error; from the commentator it falls back to the engine line. A turn never stays in flight.
+- **Exports:** the full line always appears; the text shrinks to fit.
+- **Screen readers:** a hidden live log announces each new entry once. The visible transcript is no longer the live region.
