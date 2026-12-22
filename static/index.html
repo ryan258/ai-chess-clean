@@ -116,6 +116,7 @@
   legend { font-size: 13px; color: var(--muted); margin-bottom: 6px; }
   fieldset label { display: inline-flex; gap: 6px; align-items: center; margin: 0; color: var(--ink); font-size: 15px; }
   fieldset input { width: auto; accent-color: var(--accent); }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -225,7 +226,8 @@
     <section id="feed-card" class="card" aria-labelledby="tx-h">
       <h2 id="tx-h">Trash talk</h2>
       <p class="note">Click a line to see that move and the board at that moment. Click it again to return to live.</p>
-      <ol id="transcript" aria-live="polite"></ol>
+      <ol id="transcript"></ol>
+      <div id="announce" class="sr-only" role="log" aria-live="polite"></div>
     </section>
 
     <section id="result" class="card" aria-labelledby="res-h" hidden>
@@ -399,6 +401,14 @@ function wrapLines(ctx, text, maxWidth, maxLines) {
   if (line && lines.length < maxLines) lines.push(line);
   return lines;
 }
+// Largest font (from maxPx down) at which the whole text fits the box, so a punchline is never cut off.
+function fitText(ctx, text, maxWidth, maxHeight, maxPx, font) {
+  for (let px = maxPx; ; px--) {
+    ctx.font = font(px);
+    const lines = wrapLines(ctx, text, maxWidth, Infinity), step = Math.round(px * 1.22);
+    if (px <= 10 || (lines.length * step <= maxHeight && lines.every(l => ctx.measureText(l).width <= maxWidth))) return { lines, step };
+  }
+}
 function rr(ctx, x, y, w, h, r) {
   ctx.beginPath();
   ctx.moveTo(x + r, y); ctx.lineTo(x + w - r, y); ctx.quadraticCurveTo(x + w, y, x + w, y + r);
@@ -493,9 +503,10 @@ function drawFrame(ctx, src, frame) {
       ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.fillText(label, bx + bw - tw / 2 - 14, top + 20);
       ctx.textAlign = "left";
     }
-    ctx.fillStyle = ink; ctx.font = "700 28px ui-serif, Georgia, serif";
+    ctx.fillStyle = ink;
     let yy = top + 58;
-    for (const l of wrapLines(ctx, entry.text, bw - 40, 4)) { ctx.fillText(l, bx + 20, yy); yy += 34; }
+    const say = fitText(ctx, entry.text, bw - 40, 146, 28, px => `700 ${px}px ui-serif, Georgia, serif`);
+    for (const l of say.lines) { ctx.fillText(l, bx + 20, yy); yy += say.step; }
     ctx.fillStyle = muted; ctx.font = "600 16px ui-sans-serif, system-ui, sans-serif";
     yy += 6;
     for (const l of wrapLines(ctx, "What happened: " + (entry.fact || ""), bw - 40, 3)) { ctx.fillText(l, bx + 20, yy); yy += 21; }
@@ -513,10 +524,12 @@ function drawFrame(ctx, src, frame) {
     if (pick) {
       ctx.fillStyle = "#e8b04a"; ctx.font = "800 16px ui-sans-serif, system-ui, sans-serif";
       ctx.fillText("Moment of the match", W / 2, yy + 8); yy += 38;
-      ctx.fillStyle = "#f2ebdd"; ctx.font = "italic 600 23px ui-serif, Georgia, serif";
-      for (const l of wrapLines(ctx, `“${pick.text}”`, 470, 3)) { ctx.fillText(l, W / 2, yy); yy += 30; }
+      ctx.fillStyle = "#f2ebdd";
+      const quote = fitText(ctx, `“${pick.text}”`, 470, 812 - yy, 23, px => `italic 600 ${px}px ui-serif, Georgia, serif`);
+      for (const l of quote.lines) { ctx.fillText(l, W / 2, yy); yy += quote.step; }
       ctx.font = "15px ui-sans-serif, system-ui, sans-serif"; ctx.fillStyle = pick.stamp === "CAUGHT" ? "#f08a7a" : "#a89f8e";
       ctx.fillText(`${pick.color} ${pick.san}${pick.stamp ? " · " + (pick.stamp === "CAUGHT" ? "CAUGHT LYING" : pick.stamp) : ""}`, W / 2, yy + 4);
+      yy += 14;  // room for that line above the vote pill
     }
     const voteY = top + Math.max(yy - top, 120);
     ctx.fillStyle = "#e8b04a"; rr(ctx, 70, voteY + 18, 400, 58, 14); ctx.fill();
@@ -684,7 +697,7 @@ function capturedUpTo(entries, upto, startFen) {
     if (i > upto) return;
     if (e.kind === "line" && e.fen) {
       if ((e.san || "").includes("x") && e.last_move) {
-        const dest = e.last_move.slice(2, 4);
+        const dest = e.last_move[1];  // [from, to]
         const ch = boardMap(prev)[dest] || (e.color === "White" ? "p" : "P");
         by[e.color].push(ch);
         pts[e.color] += CAP_VAL[ch.toLowerCase()] || 0;
@@ -707,8 +720,20 @@ function renderCaptured(entries, upto, startFen) {
   }
 }
 
+// Screen readers hear each new entry once. The visible list is rebuilt on every render, so it can't be the live region.
+let announcedFor = null, announced = 0;
+function announceNew(entries) {
+  const match = sample || (game && game.id);
+  if (match !== announcedFor) { announcedFor = match; announced = 0; $("announce").replaceChildren(); }
+  if (entries.length <= announced) return;
+  $("announce").replaceChildren(...entries.slice(announced).map(e => el("p", null, e.kind !== "line" ? e.text
+    : [`${e.color}: ${e.text}`, e.fact, e.stamp === "CAUGHT" ? "Caught lying." : "", e.commentary && `Broadcast: ${e.commentary}`].filter(Boolean).join(" "))));
+  announced = entries.length;
+}
+
 // Banter is untrusted model text: only ever set through textContent.
 function renderTranscript(entries, typing) {
+  announceNew(entries);
   const ol = $("transcript");
   const lastLine = entries.map(e => e.kind).lastIndexOf("line");
   const viewed = viewedEntry(entries);
@@ -719,7 +744,6 @@ function renderTranscript(entries, typing) {
     li.tabIndex = 0;
     li.setAttribute("role", "button");
     li.setAttribute("aria-pressed", String(!!viewed && i === viewIdx));
-    li.setAttribute("aria-label", `View ${e.color} ${e.san || ""} on the board`);
     li.title = "View this move on the board";
     const who = el("span", "who", `${e.color}${e.model ? " · " + (game && e.model === game.white ? (game.white_name || shortName(e.model)) : game && e.model === game.black ? (game.black_name || shortName(e.model)) : shortName(e.model)) : ""}`);
     if (e.model) who.title = e.model;
@@ -877,6 +901,7 @@ function preflight() {
   $("setup-summary").textContent = (w && b ? `${shortName(w)} vs ${shortName(b)}` : "Pick two models") +
     (c ? ` · ${shortName(c)} on commentary` : "") +
     ` · ${$("start-pos").value === "standard" ? "from the start" : "from mid-game"} · ${n} moves · ≤${maxRequests} requests` + (total != null ? ` · ≤$${total.toFixed(4)}` : "");
+  return total;
 }
 
 // Each loop drives exactly one match (or one sample) and exits as soon as that match is replaced,
@@ -1034,6 +1059,18 @@ $("start").onclick = async () => {
   if (!$("tone-white-text").value.trim()) refreshToneText("tone-white");
   if (!$("tone-black-text").value.trim()) refreshToneText("tone-black");
   if (!$("commentator-text").value.trim()) refreshCommentaryText();
+  if (!Object.keys(catalog).length) {   // models prefilled from .env: nobody has clicked a model field yet
+    const said = $("turn").textContent;
+    $("start").disabled = $("sample").disabled = true; $("turn").textContent = "Loading the model list…";
+    await ensureCatalog();
+    $("start").disabled = $("sample").disabled = false; $("turn").textContent = said;
+    if (!Object.keys(catalog).length) { $("setup-err").textContent = "Could not load the model list. Press Start to try again."; $("start").focus(); return; }
+    const cost = preflight();
+    if (cost > 0) {   // paid models: show the price before the first request
+      $("setup-err").textContent = `Prices loaded: this match costs at most $${cost.toFixed(4)}. Press Start again to play.`;
+      $("start").focus(); return;
+    }
+  }
   await beginMatch($("white").value.trim(), $("black").value.trim(), $("tone-white").value, $("tone-black").value, fullMoves(), $("start-pos").value,
                    $("voice-white").value, $("voice-black").value, $("commentator").value.trim() || null,
                    $("tone-white-text").value.trim() || null, $("tone-black-text").value.trim() || null,
