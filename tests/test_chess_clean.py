@@ -91,6 +91,27 @@ def test_illegal_then_legal_uses_one_retry(client):
     assert "rejected" in script.calls[1][1][1]["content"]  # retry says what failed
 
 
+def test_repeated_joke_gets_one_retry_and_never_blocks_the_move(client):
+    script = Script([reply("Nxf7", "Free horse!"), reply("Kxf7", "free horse"), reply("Kxf7", "I ate it."),
+                     reply("Qf3+", "Free horse!"), reply("Qf3+", "Free horse!")])
+    g = start(client, script)
+    for _ in range(3):
+        g = play(client, g).json()
+    lines = [e["text"] for e in g["transcript"] if e["kind"] == "line"]
+    assert lines == ["Free horse!", "I ate it.", "Free horse!"]  # a second repeat is accepted rather than stalling play
+    assert g["status"] == "running" and g["requests_used"] == 5
+    assert "already used" in script.calls[2][1][1]["content"]
+
+
+def test_repeated_joke_never_spends_a_request_a_later_move_needs(client):
+    script = Script([reply("Nxf7", "Same."), reply("Kxf7", "Same.")])
+    g = play(client, start(client, script)).json()
+    game = server.app.state.matches[g["id"]]
+    game.requests_used = game.max_requests - 11  # exactly one request left per remaining move
+    g = play(client, g).json()
+    assert g["sans"] == ["Nxf7", "Kxf7"] and len(script.calls) == 2
+
+
 def test_malformed_twice_pauses_board_unchanged_and_resume_gets_fresh_budget(client):
     script = Script(["not json", '{"move": "Nxf7"}', reply("e7e5"), reply("Nxf7")])
     g = play(client, start(client, script)).json()
@@ -379,9 +400,12 @@ def test_provider_error_payload_as_plain_string(monkeypatch):
 
 
 def test_short_name_turns_model_ids_into_characters():
-    assert m.short_name("anthropic/claude-haiku-4-5") == "Claude Haiku.4.5"
-    assert m.short_name("openai/gpt-5") == "GPT.5"
-    assert m.short_name("a/white") == "White"
+    names = {"anthropic/claude-haiku-4-5": "Claude Haiku 4.5", "anthropic/claude-sonnet-5": "Claude Sonnet 5",
+             "openai/gpt-6-sol": "GPT-6 Sol", "openai/gpt-5": "GPT-5", "openai/gpt-4o-2024-11-20": "GPT-4o 2024 11 20",
+             "nvidia/nemotron-3.5-super-vl:free": "Nemotron 3.5 Super Vl:free", "a/white": "White"}
+    assert {i: m.short_name(i) for i in names} == names
+    page = run_ui("function shortName", "function payoffOf", f"console.log(JSON.stringify({json.dumps(list(names))}.map(shortName)))")
+    assert page == list(names.values())
 
 
 def test_fact_check_stamps_explicit_claims_only():
@@ -501,16 +525,78 @@ def test_exported_line_shrinks_to_fit_and_keeps_its_punchline():
     joke = " ".join(["word"] * 24 + ["PUNCHLINE"])
     ctx = "const ctx = { set font(f) { this.px = +f.match(/(\\d+)px/)[1]; }, measureText(t) { return { width: t.length * this.px * .55 }; } };"
     for text in (joke, "w" * 9 + " " + "word " * 93 + "END"):  # a normal joke, and one at the 480-character ceiling
-        got = run_ui("function wrapLines", "function rr(", ctx +
+        got = run_ui("function wrapLines", "// ---- Fight Night: planning", ctx +
                      f"const r = fitText(ctx, {json.dumps(text)}, 384, 146, 28, s => `700 ${{s}}px serif`); console.log(JSON.stringify(r))")
         assert " ".join(got["lines"]) == text
         assert len(got["lines"]) * got["step"] <= 146
 
 
+def fight(script, steps):
+    """Run the Fight Night planner over transcript lines; `src` is ready for the script."""
+    src = {"lines": [{"entry": {**s, "kind": "line"}, "index": i} for i, s in enumerate(steps)], "startFen": m.START_FEN,
+           "whiteName": "Haiku", "blackName": "DeepSeek", "isSample": False}
+    return run_ui("const FIGHT_MAX", "// ---- Fight Night: drawing", f"const src = {json.dumps(src)};\n{script}")
+
+
+def test_fight_fits_a_short_keeps_order_and_never_drops_a_move():
+    steps = m.sample_replay() * 8  # 96 moves: far too many to show in full
+    steps[50] = {**steps[50], "stamp": "CAUGHT", "reason": "No."}
+    got = fight("console.log(JSON.stringify(fightScript(src, l => readSecs(l.entry.text))))", steps)
+    moves = [s for s in got["scenes"] if s["kind"] == "move"]
+    assert got["total"] <= 59
+    assert [s["i"] for s in moves] == list(range(96))
+    assert not moves[50]["quick"] and moves[50]["lieAt"] > moves[50]["talkAt"]
+    assert any(s["quick"] for s in moves) and [s["kind"] for s in got["scenes"]][:2] == ["cold", "card"]
+    ends = [s["t"] + s["dur"] for s in got["scenes"]]
+    assert all(abs(a - b["t"]) < 1e-6 for a, b in zip(ends, got["scenes"][1:]))
+
+
+def test_fight_always_shows_the_mate_and_opens_on_it():
+    steps = m.sample_replay()
+    steps[-1] = {**steps[-1], "mate": True}
+    got = fight("console.log(JSON.stringify(fightScript(src, () => 9)))", steps)
+    assert got["scenes"][0]["i"] == 11
+    assert not [s for s in got["scenes"] if s["kind"] == "move"][-1]["quick"]
+
+
+def test_fight_health_is_the_material_left_and_mate_empties_it():
+    after = m.sample_replay()[-1]["fen"]
+    got = fight(f"console.log(JSON.stringify([health(src.startFen, src.startFen), health({json.dumps(after)}, src.startFen),"
+                f" health({json.dumps(after)}, src.startFen, 'Black')]))", [])
+    assert got[0] == {"White": 1, "Black": 1}
+    assert got[1]["White"] == pytest.approx(1 - 9 / 38) and got[1]["Black"] == pytest.approx(1 - 4 / 38)
+    assert got[2]["Black"] == 0
+
+
+def test_fight_trims_dead_air_but_keeps_silent_clips_whole():
+    got = fight("const s = new Float32Array(3000); s.fill(.5, 500, 2500);"
+                "console.log(JSON.stringify([spoken(s, 1000), spoken(new Float32Array(3000), 1000)]))", [])
+    assert got[0]["from"] == pytest.approx(.46) and got[0]["secs"] == pytest.approx(2.119)
+    assert got[1] == {"from": 0, "secs": 3}
+
+
+def test_fight_captions_say_every_word_once_in_order():
+    text = "Rook gone. Up material and smiling, you absolute walnut of a grandmaster!"
+    got = fight(f"const out = []; let last = ''; for (let p = 0; p <= 1; p += .002) {{ const c = captionAt({json.dumps(text)}, p);"
+                " const k = c.start + c.active; if (k !== last) out.push(c.words[c.active]); last = k; }"
+                " console.log(JSON.stringify(out))", [])
+    assert " ".join(got) == text
+
+
+def test_fight_title_only_claims_a_lie_that_was_caught():
+    steps = m.sample_replay()
+    clean = fight("console.log(JSON.stringify(fightTitle(src)))", steps)
+    lied = fight("console.log(JSON.stringify(fightTitle(src)))", [{**steps[0], "stamp": "CAUGHT"}])
+    scripted = fight("src.isSample = true; console.log(JSON.stringify(fightTitle(src)))", steps)
+    assert "lying" not in clean.lower() and "lying" in lied.lower() and "scripted" in scripted.lower()
+    assert max(map(len, (clean, lied, scripted))) <= 100
+
+
 def test_prompt_asks_for_one_short_punchline(client):
     msgs = m.build_messages(chess.Board(m.START_FEN), [], None, "playful", "x/y", None)
     text = "".join(x["content"] for x in msgs)
-    assert "24 words or fewer" in text and "fact-check stamp" in text
+    assert "12 words at most" in text and "fact-check stamp" in text
+    assert "12 words" in m.REPLY_SCHEMA["json_schema"]["schema"]["properties"]["line"]["description"]
 
 
 def test_accepted_line_carries_stamp_position_and_capture_points(client):
@@ -544,11 +630,12 @@ def test_strategy_brief_names_threats_shots_and_center_claims():
     assert "no capture or check available" in m.strategy_brief(board)
 
 
-def test_prompt_demands_funny_educational_strategy_aimed_lines():
+def test_prompt_asks_for_a_joke_and_leaves_the_lesson_to_the_captions():
     msgs = m.build_messages(chess.Board(m.START_FEN), [], None, "grandmaster", "x/y", None)
     text = "".join(x["content"] for x in msgs)
     assert "Strategy brief:" in text
-    assert "hilarious" in text and "chess educational" in text and "one true chess idea" in text
+    assert "make a stranger laugh" in text and "Never explain or teach" in text
+    assert "straight to your opponent as 'you'" in text and "chess educational" not in text
 
 
 def test_prompt_carries_full_history_own_line_and_plan_instruction():
@@ -561,7 +648,7 @@ def test_prompt_carries_full_history_own_line_and_plan_instruction():
     assert "Move history (all plies, chronological, W=White B=Black): W:Nxf7 B:Kxf7" in text
     assert "Your last move: Nxf7" in text and "Opponent's last move: Kxf7" in text
     assert '"my knight raid begins"' in text
-    assert "Execute a plan across turns" in text and "pay off earlier setups" in text
+    assert "use the brief to choose a good move" in text
 
     long_text = m.build_messages(chess.Board(m.START_FEN), [f"m{i}" for i in range(12)], None,
                                  "playful", "x/y", None)[1]["content"]
@@ -583,8 +670,7 @@ def test_prompt_requires_direct_reply_and_carries_recent_dialogue():
     msgs = m.build_messages(board, ["Nxf7", "Kxf7"], "Your king walks now.", "coach", "x/y", None,
                             own_line="My raid continues.", dialogue=dialogue)
     text = "".join(x["content"] for x in msgs)
-    assert "Talk with the opponent, not past them" in text
-    assert "first clause must directly answer it" in text
+    assert "Answer the opponent's last line only when" in text and "first clause must" not in text
     assert 'Recent dialogue (last 6 lines, chronological): W:"I retire your bodyguard." B:"Your king walks now." W:"My raid continues."' in text
     assert text.index("Recent dialogue") < text.index("Legal moves:")
     fallback = m.build_messages(board, ["Nxf7", "Kxf7"], "Your king walks now.", "coach", "x/y", None)[1]["content"]
@@ -699,7 +785,7 @@ def test_commentary_personalities_compose_and_custom_override_wins(client):
 
 
 def test_commentary_modes_gate_ai_calls_and_templates(client):
-    server.app.state.provider = Script([reply(san) for san in ("Nxf7", "Kxf7", "Qf3+")])
+    server.app.state.provider = Script([reply(san, san) for san in ("Nxf7", "Kxf7", "Qf3+")])
     comm = Script([json.dumps({"commentary": "BIG ONE"}), json.dumps({"commentary": "BIG TWO"})])
     server.app.state.commentator_provider = comm
     bad = client.post("/api/match", json={"white": "a/white", "black": "b/black",
@@ -715,7 +801,7 @@ def test_commentary_modes_gate_ai_calls_and_templates(client):
     assert [e["commentary"] for e in lines] == ["", "BIG ONE", "BIG TWO"]  # pawn grab stays silent
     assert len(comm.calls) == 2 and g["commentary_used"] == 2 and g["commentator_mode"] == "big"
 
-    server.app.state.provider = Script([reply(san) for san, _ in m.SAMPLE[:5]])
+    server.app.state.provider = Script([reply(san, san) for san, _ in m.SAMPLE[:5]])
     comm = Script([json.dumps({"commentary": "QUIET ONE"}), json.dumps({"commentary": "QUIET TWO"})])
     server.app.state.commentator_provider = comm
     r = client.post("/api/match", json={"white": "a/white", "black": "b/black",
@@ -789,7 +875,7 @@ def test_move_limit_match_can_be_extended_more_rounds(client):
 
 
 def test_each_side_gets_its_own_tone(client):
-    script = Script([reply("Nxf7"), reply("Kxf7")])
+    script = Script([reply("Nxf7", "One."), reply("Kxf7", "Two.")])
     server.app.state.provider = script
     r = client.post("/api/match", json={"white": "a/white", "black": "b/black",
                                         "tone_white": "pirate", "tone_black": "coach"})
