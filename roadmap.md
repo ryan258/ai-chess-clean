@@ -1,6 +1,6 @@
 # Roadmap
 
-Status as of 2026-12-21. Spec and decisions: [spec.md](spec.md).
+Status as of 2026-12-22. Spec and decisions: [spec.md](spec.md).
 
 ## v1: done
 
@@ -30,8 +30,13 @@ Review pass (2026-12-18, not yet live-checked): a viewer Pause now wins a race w
 
 Fix pass (2026-12-21, checked offline in the browser, not yet live-checked): Start works with models prefilled from `.env`; fair lines are no longer stamped CAUGHT LYING; the captured panel shows the real pieces and score; exports keep the whole line; a connection cut mid-reply pauses instead of jamming the match; screen readers hear each new line once. Automated suite: 92 passed, including two that run the page's own script in Node (skipped if Node is missing).
 
+Fight Night (2026-12-22): Export clip replaced by a recorded fight video, share card replaced by a fight poster. A scripted match with stand-in voices recorded at 1080×1920, a steady 30 fps and −15.7 LUFS, with a caught lie and a checkmate. Automated suite: 100 passed.
+
+First paid Fight Night (2026-12-22, Claude Sonnet 5 as Gladiator vs GPT-6 Sol as Dry butler, owner approved up to $0.53): 12 legal moves in 12 requests, lines of 7–11 words that answer each other, both queens traded. Recorded at 57 s, steady 30 fps, −13.4 LUFS, HeyGen voices, all 12 lines on screen. For comparison, free Nemotron with the same prompt was usable but hit and miss. Same day: dead air trimmed from voice clips so setups are not cut from their punchlines, and model names print as "Claude Sonnet 5" and "GPT-6 Sol".
+
 ## Open
 
+- **A lie caught on camera.** No live Fight Night has had one yet, so the low blow has only been seen in rehearsal.
 - **Truthful banter.** With material and a pieces list in the prompt, weaker models still make false claims (4 of 12 lines in one Haiku/DeepSeek run). Shipped: a cheap engine fact-check (`match.fact_check`) stamps each accepted line TRUE, CAUGHT LYING, or UNCHECKED beside its caption, and the prompt now asks for one short punchline (the caption does the teaching). Also shipped: a 42-tone banter library in Match setup with a separate tone selected for each side, and an engine-written strategy brief (`match.strategy_brief`: king pressure, hanging pieces, this-turn captures and checks, opponent last-move threats, pawn cracks) so lines can be hilarious, interesting, and chess educational by aiming at a concrete idea. Open: watch CAUGHT rate and wit quality on live runs with the new tones and brief. Widen the checker (forks, squares) only if caught claims keep slipping through.
 - **HeyGen voice list is hard-coded** (`openrouter.TTS_VOICES`). Refresh it if the provider changes it.
 - **One live match at a time, nothing saved.** Deliberate for v1; persistence stays in the original app.

@@ -126,3 +126,23 @@ Built after the sections above; details and checks are in [roadmap.md](roadmap.m
 - **Unexpected failures:** any unexpected error from a player model pauses like a provider error; from the commentator it falls back to the engine line. A turn never stays in flight.
 - **Exports:** the full line always appears; the text shrinks to fit.
 - **Screen readers:** a hidden live log announces each new entry once. The visible transcript is no longer the live region.
+
+## Fight Night (2026-12-22)
+
+Chosen by the owner over "Lie Detector" and "Last Words". Replaces **Export clip**; the share card became the fight poster.
+
+- **What it is:** after any match, **Watch Fight Night** plays it as a vertical 1080×1920 video under a minute and records it while it plays. Cold open on the biggest blow, fight poster, the best moves in full with captions timed to each voice, then the result and "You're the judge" (the banter vote moves to the comments).
+- **Honest by design:** health is material left on the board, nothing else. A match that ends at the move limit is **No knockout**, never a win on material. Sample replays are marked as scripted on screen and in the title. A lie is called only when the engine stamped it CAUGHT.
+- **What makes the cut:** mates, then caught lies and big captures, then checks; quiet moves fill what time is left and the rest are fast-forwarded, so the board never jumps.
+- **Look and sound:** letterpress fight poster for the card and ending, dark ring for the action. All effects, drums and crowd are synthesized in the page, so there is nothing to license.
+- **Voices:** live matches only, through the existing once-per-line speech route, and only for lines that make the cut. A missing voice plays as captions. The sample has sound effects and no voices.
+- **Recording:** real time, MP4 where the browser supports it, otherwise WebM. The page counts its own frames and says so when a take is choppy.
+
+## Short punches (2026-12-22)
+
+Owner's call after the first live Fight Night: the jokes stop carrying the lesson. This replaces "ask for a joke that helps a beginner see what a move did" and the funny-plus-educational prompt.
+
+- **One punch per line, 12 words at most**, said to the opponent as "you", in character, funny to someone who has never played. No square names, notation, or jargon. The engine's "What happened" caption does all the teaching.
+- **Answering the opponent is optional**; a line does it only when it can top theirs.
+- **No repeats:** a line already used in the match gets the turn's one normal retry. A second repeat is accepted, and the retry is skipped when a later move would need that request, so a joke can never stall or shorten a match.
+- The strategy brief stays in the prompt for choosing the move and keeping claims true.
