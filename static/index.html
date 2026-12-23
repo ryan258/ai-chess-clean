@@ -116,6 +116,11 @@
   legend { font-size: 13px; color: var(--muted); margin-bottom: 6px; }
   fieldset label { display: inline-flex; gap: 6px; align-items: center; margin: 0; color: var(--ink); font-size: 15px; }
   fieldset input { width: auto; accent-color: var(--accent); }
+  #fight { border: 2px solid var(--line); border-radius: 3px; background: var(--bg); color: var(--ink); padding: 14px; max-height: 98vh; }
+  #fight[open] { display: flex; gap: 16px; flex-wrap: wrap; justify-content: center; }
+  #fight::backdrop { background: rgba(0, 0, 0, .86); }
+  #fight canvas { height: min(92vh, 960px); aspect-ratio: 9 / 16; max-width: 100%; object-fit: contain; display: block; }
+  #fight > div { width: 190px; display: flex; flex-direction: column; gap: 10px; }
   .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
   [hidden] { display: none !important; }
 </style>
@@ -241,8 +246,9 @@
         <button id="continue-match" type="button" class="primary">Continue match</button>
         <span id="continue-note" class="note" style="margin:0" role="alert"></span>
       </div>
+      <p style="margin:12px 0 0"><button id="clip" type="button" class="primary" title="Watch the match as a vertical fight video under a minute, then save it">Watch Fight Night</button></p>
       <fieldset>
-        <legend>Who won the banter? (Optional here. It never changes the chess result. Exported clips and cards ask viewers to vote in the comments.)</legend>
+        <legend>Who won the banter? (Optional here. It never changes the chess result. Fight videos and posters ask viewers to vote in the comments.)</legend>
         <label><input type="radio" name="vote" value="white"> White</label>
         <label><input type="radio" name="vote" value="black"> Black</label>
         <label><input type="radio" name="vote" value="tie"> Tie</label>
@@ -251,8 +257,7 @@
       <p id="vote-note" class="note" aria-live="polite"></p>
       <div class="row" style="margin-top:10px">
         <button id="copy" type="button">Copy transcript</button>
-        <button id="clip" type="button" title="Download a vertical captioned replay (15-30 seconds) you can post anywhere">Export clip</button>
-        <button id="card" type="button" title="Download a vertical share card with the final board, the moment of the match, and the vote prompt">Export share card</button>
+        <button id="card" type="button" title="Download a vertical poster with the final board, the damage, the best line, and the vote prompt">Save fight poster</button>
         <button id="rematch" type="button" hidden title="Start a new match with the same models and colors swapped">Rematch, colors swapped</button>
         <span id="copy-note" class="note" style="margin:0" aria-live="polite"></span>
       </div>
@@ -260,6 +265,17 @@
     </section>
   </div>
 </main>
+<dialog id="fight" aria-labelledby="fight-h">
+  <canvas id="fight-cv" width="1080" height="1920" role="img" aria-label="The match replayed as a fight video. Every line is also in the Trash talk list."></canvas>
+  <div>
+    <h2 id="fight-h">Fight Night</h2>
+    <p id="fight-note" class="note" role="status"></p>
+    <button id="fight-save" type="button" class="primary" disabled>Save video</button>
+    <button id="fight-again" type="button" disabled>Watch again</button>
+    <button id="fight-title" type="button">Copy title</button>
+    <button id="fight-close" type="button">Close</button>
+  </div>
+</dialog>
 <script>
 const CFG = /*CONFIG*/null;
 const $ = id => document.getElementById(id);
@@ -267,10 +283,11 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
 const GLYPH = { k: "♚", q: "♛", r: "♜", b: "♝", n: "♞", p: "♟" };
 const NAMES = { k: "king", q: "queen", r: "rook", b: "bishop", n: "knight", p: "pawn" };
-// Character name for a model ID, mirroring match.short_name: 'anthropic/claude-haiku-4-5' -> 'Claude Haiku.4.5'.
+// Character name for a model ID, mirroring match.short_name: 'anthropic/claude-haiku-4-5' -> 'Claude Haiku 4.5'.
 function shortName(id) {
-  let s = (id || "").split("/").pop().replace(/[-_]+(\d)(?=[-_0-9]|$)/g, ".$1").replace(/[-_]+/g, " ").trim();
-  return s.split(" ").filter(Boolean).map(w => w.toLowerCase().startsWith("gpt") ? "GPT" + w.slice(3) : w.charAt(0).toUpperCase() + w.slice(1)).join(" ") || (id || "");
+  const s = (id || "").split("/").pop().replace(/(?<![0-9])([0-9])[-_]([0-9])(?![0-9])/g, "$1.$2")
+    .replace(/^gpt[-_]+(?=[0-9])/i, "GPT~").replace(/[-_]+/g, " ").replace("~", "-");
+  return s.split(" ").filter(Boolean).map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(" ") || (id || "");
 }
 function payoffOf(entries) { // the decisive moment: biggest capture, then mate, then check, latest wins ties
   let best = null, score = 0; // a quiet move scores 0 and must never become the moment by tie-break
@@ -365,10 +382,7 @@ async function speakLine(entry, index) {
 }
 const stopSpeech = () => { speechEpoch++; if (synth) synth.cancel(); if (currentAudio) currentAudio.stop(); };
 
-// ---- Shareable artifacts: a vertical captioned clip and a PNG share card, drawn on canvas ----
-// The match itself stays local and ephemeral. Export is the only thing built to travel: hook frame,
-// one frame per spoken line (position, line, engine caption, fact-check stamp), payoff frame with
-// the official result, the moment of the match, and a vote prompt for wherever it gets posted.
+// ---- Shareable artifacts: the match itself stays local; these are the only things built to travel ----
 function exportSource() {
   if (sample) {
     const lines = sample.steps.map(entry => ({ entry, index: null }));
@@ -381,8 +395,9 @@ function exportSource() {
   if (!game) return { lines: [], isSample: false };
   const lines = [];
   game.transcript.forEach((entry, index) => { if (entry.kind === "line") lines.push({ entry, index }); });
-  return { lines, isSample: false,
-           whiteName: game.white_name || shortName(game.white), blackName: game.black_name || shortName(game.black),
+  let [whiteName, blackName] = [game.white_name || shortName(game.white), game.black_name || shortName(game.black)].map(n => n.replace(/:free$/i, ""));
+  if (whiteName === blackName) { whiteName += " (White)"; blackName += " (Black)"; } // a model fighting itself
+  return { lines, isSample: false, whiteName, blackName,
            whiteId: game.white, blackId: game.black,
            startFen: CFG.positions[game.start || "midgame"].fen,
            startLabel: CFG.positions[game.start || "midgame"].label, standard: game.start === "standard",
@@ -409,226 +424,458 @@ function fitText(ctx, text, maxWidth, maxHeight, maxPx, font) {
     if (px <= 10 || (lines.length * step <= maxHeight && lines.every(l => ctx.measureText(l).width <= maxWidth))) return { lines, step };
   }
 }
-function rr(ctx, x, y, w, h, r) {
-  ctx.beginPath();
-  ctx.moveTo(x + r, y); ctx.lineTo(x + w - r, y); ctx.quadraticCurveTo(x + w, y, x + w, y + r);
-  ctx.lineTo(x + w, y + h - r); ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
-  ctx.lineTo(x + r, y + h); ctx.quadraticCurveTo(x, y + h, x, y + h - r);
-  ctx.lineTo(x, y + r); ctx.quadraticCurveTo(x, y, x + r, y); ctx.closePath();
+// ---- Fight Night: planning (pure; tested in Node) ----
+// A finished match becomes one vertical video under a minute: cold open on the biggest blow, fight card, the
+// best moves in full with the rest fast-forwarded, then the result and the comment vote. Health is material
+// left on the board and nothing else, so the bars never claim more than the engine knows.
+const FIGHT_MAX = 59, COLD = 2.5, CARD = 3.2, END = 4.5, WINDUP = .5, TALK = .6, LIE = 2;
+const FIGHT_VAL = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 0 };
+const blowScore = e => (e.mate ? 1000 : 0) + (e.stamp === "CAUGHT" ? 40 : 0) + (e.points || 0) * 10 + (e.check ? 25 : 0);
+const readSecs = text => Math.max(1.4, .3 + String(text || "").split(/\s+/).filter(Boolean).length * .27);
+function health(fen, startFen, mated) {
+  const sum = f => {
+    const t = { White: 0, Black: 0 };
+    for (const c of f.split(" ")[0]) if (/[a-z]/i.test(c)) t[c < "a" ? "White" : "Black"] += FIGHT_VAL[c.toLowerCase()];
+    return t;
+  };
+  const now = sum(fen), full = sum(startFen), left = s => s === mated ? 0 : Math.min(1, now[s] / (full[s] || 1));
+  return { White: left("White"), Black: left("Black") };
 }
-function drawBoardCanvas(ctx, fen, last, x, y, size) {
-  const sq = size / 8;
-  ctx.save();
-  fen.split(" ")[0].split("/").forEach((row, r) => {
-    let f = 0;
-    for (const ch of row) {
-      if (/\d/.test(ch)) { for (let k = 0; k < +ch; k++) paint(r, f++, null); }
-      else paint(r, f++, ch);
-    }
+function fightScript(src, secsOf) {
+  const all = src.lines, skip = Math.min(.2, 6 / all.length);
+  const full = l => TALK + secsOf(l) + .15 + (l.entry.stamp === "CAUGHT" ? LIE : 0);
+  let room = FIGHT_MAX - COLD - CARD - END - skip * all.length;
+  const keep = new Set(), ranked = [...all].sort((a, b) => blowScore(b.entry) - blowScore(a.entry));
+  for (const l of ranked) if (full(l) - skip <= room) { room -= full(l) - skip; keep.add(l); }
+  const scenes = [];
+  let t = 0;
+  const add = (kind, dur, more) => { scenes.push({ kind, t, dur, ...more }); t += dur; };
+  const at = i => {
+    const e = all[i].entry, prev = i ? all[i - 1].entry.fen : src.startFen, other = e.color === "White" ? "Black" : "White";
+    return { i, line: all[i], prev, hpFrom: health(prev, src.startFen), hpTo: health(e.fen, src.startFen, e.mate ? other : null) };
+  };
+  add("cold", COLD, at(all.indexOf(ranked[0])));
+  add("card", CARD);
+  all.forEach((l, i) => {
+    if (!keep.has(l)) return add("move", skip, { ...at(i), quick: true });
+    add("move", full(l), { ...at(i), quick: false, talkAt: TALK, talk: secsOf(l), lieAt: l.entry.stamp === "CAUGHT" ? TALK + secsOf(l) + .1 : null });
   });
-  function paint(r, f, ch) {
-    ctx.fillStyle = (r + f) % 2 ? "#a7774f" : "#e9d8b4";
-    ctx.fillRect(x + f * sq, y + r * sq, sq, sq);
-    const name = "abcdefgh"[f] + (8 - r);
-    if (last && last.includes(name)) {
-      ctx.fillStyle = "rgba(232,176,74,.38)"; ctx.fillRect(x + f * sq, y + r * sq, sq, sq);
-      ctx.strokeStyle = "#14120f"; ctx.lineWidth = 5; ctx.strokeRect(x + f * sq + 2.5, y + r * sq + 2.5, sq - 5, sq - 5);
-      ctx.strokeStyle = "#e8b04a"; ctx.lineWidth = 3; ctx.strokeRect(x + f * sq + 7, y + r * sq + 7, sq - 14, sq - 14);
+  add("end", END);
+  return { scenes, total: t };
+}
+// Where the talking starts and how long it lasts: speech clips arrive with about half a second of dead air.
+function spoken(samples, rate) {
+  let a = 0, z = samples.length - 1;
+  while (a < z && Math.abs(samples[a]) < .012) a++;
+  while (z > a && Math.abs(samples[z]) < .012) z--;
+  const from = Math.max(0, a / rate - .04);
+  return a === z ? { from: 0, secs: samples.length / rate } : { from, secs: Math.min(samples.length / rate, z / rate + .08) - from };
+}
+// The few words on screen at p (0..1) through a line, and which one is being said. Longer words take longer.
+function captionAt(text, p) {
+  const words = String(text || "").split(/\s+/).filter(Boolean), total = words.reduce((n, w) => n + w.length + 2, 0);
+  let seen = 0, now = words.length - 1;
+  for (let i = 0; i < words.length; i++) { seen += words[i].length + 2; if (p * total < seen) { now = i; break; } }
+  let start = 0, chars = 0;
+  for (let i = 0; i < words.length; i++) {
+    if (i > start && (i - start >= 4 || chars + words[i].length > 20 || /[.!?,;:]$/.test(words[i - 1]))) {
+      if (i > now) return { words: words.slice(start, i), active: now - start, start };
+      start = i; chars = 0;
     }
-    if (f === 0 || r === 7) {
-      ctx.fillStyle = "rgba(0,0,0,.55)"; ctx.font = "800 13px ui-sans-serif, system-ui, sans-serif"; ctx.textAlign = "left"; ctx.textBaseline = "top";
-      if (f === 0) ctx.fillText(String(8 - r), x + f * sq + 3, y + r * sq + 2);
-      if (r === 7) ctx.fillText("abcdefgh"[f], x + f * sq + sq - 12, y + r * sq + sq - 16);
-    }
-    if (ch) {
-      const white = ch === ch.toUpperCase();
-      ctx.font = `${sq * 0.72}px ui-sans-serif, system-ui, sans-serif`;
-      ctx.textAlign = "center"; ctx.textBaseline = "middle";
-      ctx.fillStyle = white ? "rgba(20,18,15,.85)" : "rgba(255,255,255,.5)";
-      ctx.fillText(GLYPH[ch.toLowerCase()], x + f * sq + sq / 2 + 3, y + r * sq + sq / 2 + 5);
-      if (white) { ctx.strokeStyle = "rgba(0,0,0,.85)"; ctx.lineWidth = 4; ctx.strokeText(GLYPH[ch.toLowerCase()], x + f * sq + sq / 2, y + r * sq + sq / 2 + 2); ctx.fillStyle = "#fff"; }
-      else { ctx.strokeStyle = "rgba(255,255,255,.85)"; ctx.lineWidth = 4; ctx.strokeText(GLYPH[ch.toLowerCase()], x + f * sq + sq / 2, y + r * sq + sq / 2 + 2); ctx.fillStyle = "#141414"; }
-      ctx.fillText(GLYPH[ch.toLowerCase()], x + f * sq + sq / 2, y + r * sq + sq / 2 + 2);
-    }
+    chars += words[i].length + 1;
   }
-  ctx.strokeStyle = "#f2ebdd"; ctx.lineWidth = 6; ctx.strokeRect(x + 3, y + 3, size - 6, size - 6);
+  return { words: words.slice(start), active: now - start, start };
+}
+function fightTitle(src) {
+  const lied = src.lines.some(l => l.entry.stamp === "CAUGHT"), mate = src.lines.some(l => l.entry.mate);
+  const tail = src.isSample ? "AI Chess Fight Night (scripted demo)" : lied ? "AI gets CAUGHT LYING mid-fight"
+    : mate ? "AI chess ends in a KNOCKOUT" : "AI Chess Fight Night";
+  return `${`${src.whiteName} vs ${src.blackName}`.slice(0, 98 - tail.length)}: ${tail}`;
+}
+// ---- Fight Night: drawing (540x960 units on a 1080x1920 canvas) ----
+const F = { ink: "#14120f", paper: "#ecdcb6", red: "#c5281c", gold: "#f0b63f", White: "#f3ead7", Black: "#8fb3d9" };
+const POSTER = px => `${px}px Impact, "Arial Narrow Bold", sans-serif`, SLAB = px => `900 ${px}px Superclarendon, Rockwell, Georgia, serif`;
+const clamp01 = x => Math.max(0, Math.min(1, x)), noise = n => { const x = Math.sin(n * 127.1 + 11.7) * 43758.5453; return x - Math.floor(x); };
+const pop = (x, from = 2) => 1 + (from - 1) * Math.pow(1 - clamp01(x), 3); // slams from `from` down to 1
+const BLOW = e => e.mate ? "KNOCKOUT!" : e.points >= 9 ? "DEVASTATING!" : e.points >= 5 ? "HAYMAKER!" : e.points >= 3 ? "BODY SHOT!"
+  : e.check ? "ON THE ROPES!" : e.points ? "JAB!" : "";
+const power = e => e.mate ? 1 : Math.min(1, (e.points || 0) / 7 + (e.check ? .3 : 0));
+// One line of poster type, shrunk to fit maxW, optionally outlined, tilted and scaled about its centre.
+function type(ctx, text, x, y, px, fill, { font = POSTER, maxW = 500, edge, lw = 8, tilt = 0, scale = 1, align = "center", alpha = 1 } = {}) {
+  ctx.save(); ctx.globalAlpha *= alpha;
+  ctx.font = font(px);
+  const w = ctx.measureText(text).width;
+  if (w > maxW) { px = Math.floor(px * maxW / w); ctx.font = font(px); }
+  ctx.translate(x, y); ctx.rotate(tilt); ctx.scale(scale, scale);
+  ctx.textAlign = align; ctx.textBaseline = "middle"; ctx.lineJoin = "round";
+  if (edge) { ctx.strokeStyle = edge; ctx.lineWidth = lw; ctx.strokeText(text, 0, 0); }
+  ctx.fillStyle = fill; ctx.fillText(text, 0, 0);
   ctx.restore();
 }
-function stampColors(stamp) {
-  return stamp === "CAUGHT" ? "#b3261e" : stamp === "TRUE" ? "#2e7d46" : "#6b6252";
+function block(ctx, text, x, y, maxW, maxH, px, fill, font) { // wrapped text, centred on x, starting at y; returns its bottom
+  const fit = fitText(ctx, text, maxW, maxH, px, font);
+  ctx.textAlign = "center"; ctx.textBaseline = "top"; ctx.fillStyle = fill;
+  fit.lines.forEach((l, i) => ctx.fillText(l, x, y + i * fit.step));
+  return y + fit.lines.length * fit.step;
 }
-function drawFrame(ctx, src, frame) {
-  const W = 540, H = 960;
-  ctx.fillStyle = "#14120f"; ctx.fillRect(0, 0, W, H);
-  ctx.fillStyle = "#e8b04a"; ctx.fillRect(0, 0, W, 10); ctx.fillRect(0, H - 10, W, 10);
-  ctx.textAlign = "center"; ctx.textBaseline = "top";
-  ctx.fillStyle = "#f2ebdd"; ctx.font = "800 29px ui-sans-serif, system-ui, sans-serif";
-  const title = wrapLines(ctx, `${src.whiteName} vs ${src.blackName}`, 500, 1)[0] || "";
-  ctx.fillText(title, W / 2, 26);
-  ctx.fillStyle = "#a89f8e"; ctx.font = "15px ui-sans-serif, system-ui, sans-serif";
-  ctx.fillText(`AI Chess Clean · ${src.startLabel}${src.isSample ? " · sample replay" : ""}`, W / 2, 62);
-  ctx.fillStyle = "#e8b04a"; ctx.fillRect(W / 2 - 60, 88, 120, 5);
-  const entry = frame.mode === "move" ? frame.item.entry : null;
-  if (frame.mode === "hook") drawBoardCanvas(ctx, src.startFen, null, 45, 105, 450);
-  else if (frame.mode === "move") drawBoardCanvas(ctx, entry.fen, entry.last_move, 45, 105, 450);
-  else drawBoardCanvas(ctx, src.finalFen, src.finalLast, 45, 105, 450);
-  const top = 585;
-  if (frame.mode === "hook") {
-    ctx.fillStyle = "#f2ebdd"; ctx.font = "800 34px ui-serif, Georgia, serif";
-    ctx.fillText(src.standard ? "Two models. One game of chess." : "Two models. One sharp mid-game.", W / 2, top + 10);
-    ctx.font = "700 23px ui-serif, Georgia, serif"; ctx.fillStyle = "#e8dcc0";
-    ctx.fillText("Who wins the chess?", W / 2, top + 70);
-    ctx.fillText("Who wins the banter?", W / 2, top + 106);
-    ctx.font = "16px ui-sans-serif, system-ui, sans-serif"; ctx.fillStyle = "#a89f8e";
-    wrapLines(ctx, "Every move gets one trash-talk line, an engine caption, and a fact-check stamp. False claims get caught.", 460, 3)
-      .forEach((l, i) => ctx.fillText(l, W / 2, top + 165 + i * 22));
-  } else if (frame.mode === "move") {
-    const isWhite = entry.color === "White";
-    const bx = isWhite ? 24 : 92, bw = 424, bh = 300;
-    ctx.fillStyle = "#000"; rr(ctx, bx + 6, top + 6, bw, bh, 16); ctx.fill();
-    ctx.fillStyle = isWhite ? "#f3ead7" : "#27313d";
-    rr(ctx, bx, top, bw, bh, 16); ctx.fill();
-    ctx.strokeStyle = isWhite ? "#1d1912" : "#8fb3d9"; ctx.lineWidth = isWhite ? 2 : 3; ctx.stroke();
-    const ink = isWhite ? "#1d1912" : "#e6eef7", muted = isWhite ? "rgba(29,25,18,.72)" : "rgba(230,238,247,.72)";
-    ctx.textAlign = "left";
-    const name = entry.model ? (entry.model === src.whiteId ? src.whiteName : entry.model === src.blackId ? src.blackName : shortName(entry.model)) : entry.color;
-    ctx.fillStyle = ink; ctx.font = "800 16px ui-sans-serif, system-ui, sans-serif";
-    ctx.fillText(`${entry.color} · ${name}  ${entry.san}`, bx + 20, top + 18);
-    if (entry.stamp) {
-      const label = entry.stamp === "CAUGHT" ? "CAUGHT LYING" : entry.stamp;
-      ctx.font = "800 13px ui-sans-serif, system-ui, sans-serif";
-      const tw = ctx.measureText(label).width + 24;
-      ctx.fillStyle = stampColors(entry.stamp);
-      rr(ctx, bx + bw - tw - 14, top + 13, tw, 28, 14); ctx.fill();
-      ctx.fillStyle = "#fff"; ctx.textAlign = "center"; ctx.fillText(label, bx + bw - tw / 2 - 14, top + 20);
-      ctx.textAlign = "left";
+function drawPiece(ctx, ch, x, y, size) {
+  const white = ch < "a", g = GLYPH[ch.toLowerCase()];
+  ctx.font = `${size}px "Apple Symbols", "Segoe UI Symbol", ui-sans-serif, sans-serif`;
+  ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.lineJoin = "round";
+  ctx.fillStyle = "rgba(0,0,0,.35)"; ctx.fillText(g, x + size * .06, y + size * .09);
+  ctx.strokeStyle = white ? "#14120f" : "#f3ead7"; ctx.lineWidth = size * .09; ctx.strokeText(g, x, y);
+  ctx.fillStyle = white ? "#fff" : "#1a1a1a"; ctx.fillText(g, x, y);
+}
+const RING = { x: 55, y: 142, size: 430 }, SQ = RING.size / 8;
+const squareAt = s => [RING.x + ("abcdefgh".indexOf(s[0]) + .5) * SQ, RING.y + (8.5 - +s[1]) * SQ];
+function drawBoardCanvas(ctx, map, last) {
+  for (let r = 0; r < 8; r++) for (let f = 0; f < 8; f++) {
+    ctx.fillStyle = (r + f) % 2 ? "#a7774f" : "#e9d8b4";
+    ctx.fillRect(RING.x + f * SQ, RING.y + r * SQ, SQ + .5, SQ + .5);
+  }
+  for (const s of last || []) { const [x, y] = squareAt(s); ctx.fillStyle = "rgba(240,182,63,.6)"; ctx.fillRect(x - SQ / 2, y - SQ / 2, SQ, SQ); }
+  for (const s in map) { const [x, y] = squareAt(s); drawPiece(ctx, map[s], x, y, SQ * .86); }
+}
+function drawUndercard(ctx) { // decoration only: phone apps cover the bottom of a vertical video with their own buttons
+  ctx.fillStyle = F.ink; ctx.fillRect(22, 836, 496, 102);
+  [..."rnbqkbnr"].forEach((c, i) => drawPiece(ctx, i % 2 ? c : c.toUpperCase(), 60 + i * 60, 888, 58));
+}
+let paper = null;
+function drawPaper(ctx) { // aged poster stock, drawn once
+  if (!paper) {
+    paper = document.createElement("canvas"); paper.width = 1080; paper.height = 1920;
+    const p = paper.getContext("2d"); p.scale(2, 2);
+    p.fillStyle = F.paper; p.fillRect(0, 0, 540, 960);
+    for (let i = 0; i < 5200; i++) { p.fillStyle = i % 3 ? "rgba(90,60,20,.10)" : "rgba(255,255,255,.22)"; const s = noise(i + .3) * 2.2; p.fillRect(noise(i) * 540, noise(i + .7) * 960, s, s); }
+    const v = p.createRadialGradient(270, 440, 260, 270, 480, 620); v.addColorStop(0, "rgba(90,50,10,0)"); v.addColorStop(1, "rgba(90,50,10,.42)");
+    p.fillStyle = v; p.fillRect(0, 0, 540, 960);
+    p.strokeStyle = F.ink; p.lineWidth = 5; p.strokeRect(14, 14, 512, 932); p.lineWidth = 1.5; p.strokeRect(22, 22, 496, 916);
+  }
+  ctx.drawImage(paper, 0, 0, 540, 960);
+}
+function drawArena(ctx, t, hype) { // house lights, swinging spots, and a crowd that jumps on big hits
+  ctx.fillStyle = "#0d0b0a"; ctx.fillRect(0, 0, 540, 960);
+  for (const [x, c, k] of [[70, "243,234,215", 0], [470, "143,179,217", 2]]) {
+    const aim = 270 + Math.sin(t * .9 + k) * 190, g = ctx.createLinearGradient(x, 0, aim, 820);
+    g.addColorStop(0, `rgba(${c},.34)`); g.addColorStop(1, `rgba(${c},0)`);
+    ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(x - 12, 0); ctx.lineTo(x + 12, 0); ctx.lineTo(aim + 150, 860); ctx.lineTo(aim - 150, 860); ctx.fill();
+  }
+  for (let row = 0; row < 3; row++) {
+    ctx.fillStyle = ["#241d18", "#191411", "#0c0a09"][row];
+    for (let i = 0; i < 13; i++) {
+      const n = row * 20 + i, x = i * 45 + (row % 2) * 22 - 4, y = 838 + row * 42 - Math.abs(Math.sin(t * (4 + noise(n) * 3) + n)) * (3 + hype * 20);
+      ctx.beginPath(); ctx.arc(x, y, 17, 0, 7); ctx.fill(); ctx.fillRect(x - 24, y + 15, 48, 130);
+      if (hype > .25 && noise(n + 5) > .5) { ctx.lineWidth = 9; ctx.strokeStyle = ctx.fillStyle; ctx.beginPath(); ctx.moveTo(x + 18, y + 24); ctx.lineTo(x + 24, y - 26 * hype - 8); ctx.stroke(); }
     }
-    ctx.fillStyle = ink;
-    let yy = top + 58;
-    const say = fitText(ctx, entry.text, bw - 40, 146, 28, px => `700 ${px}px ui-serif, Georgia, serif`);
-    for (const l of say.lines) { ctx.fillText(l, bx + 20, yy); yy += say.step; }
-    ctx.fillStyle = muted; ctx.font = "600 16px ui-sans-serif, system-ui, sans-serif";
-    yy += 6;
-    for (const l of wrapLines(ctx, "What happened: " + (entry.fact || ""), bw - 40, 3)) { ctx.fillText(l, bx + 20, yy); yy += 21; }
-    if (entry.stamp === "CAUGHT" && entry.reason) {
-      ctx.fillStyle = "#f08a7a"; ctx.font = "700 15px ui-sans-serif, system-ui, sans-serif";
-      ctx.fillText("Caught: " + entry.reason, bx + 20, yy + 2);
-    }
-    ctx.textAlign = "center"; ctx.fillStyle = "#a89f8e"; ctx.font = "14px ui-sans-serif, system-ui, sans-serif";
-    ctx.fillText("Vote banter at the end", W / 2, top + bh + 14);
-  } else {
-    const pick = payoffOf(src.lines.map(l => l.entry));
-    ctx.fillStyle = "#f2ebdd"; ctx.font = "800 32px ui-sans-serif, system-ui, sans-serif";
-    let yy = top + 6;
-    for (const l of wrapLines(ctx, src.resultText || "Match over", 480, 2)) { ctx.fillText(l, W / 2, yy); yy += 40; }
-    if (pick) {
-      ctx.fillStyle = "#e8b04a"; ctx.font = "800 16px ui-sans-serif, system-ui, sans-serif";
-      ctx.fillText("Moment of the match", W / 2, yy + 8); yy += 38;
-      ctx.fillStyle = "#f2ebdd";
-      const quote = fitText(ctx, `“${pick.text}”`, 470, 812 - yy, 23, px => `italic 600 ${px}px ui-serif, Georgia, serif`);
-      for (const l of quote.lines) { ctx.fillText(l, W / 2, yy); yy += quote.step; }
-      ctx.font = "15px ui-sans-serif, system-ui, sans-serif"; ctx.fillStyle = pick.stamp === "CAUGHT" ? "#f08a7a" : "#a89f8e";
-      ctx.fillText(`${pick.color} ${pick.san}${pick.stamp ? " · " + (pick.stamp === "CAUGHT" ? "CAUGHT LYING" : pick.stamp) : ""}`, W / 2, yy + 4);
-      yy += 14;  // room for that line above the vote pill
-    }
-    const voteY = top + Math.max(yy - top, 120);
-    ctx.fillStyle = "#e8b04a"; rr(ctx, 70, voteY + 18, 400, 58, 14); ctx.fill();
-    ctx.fillStyle = "#1a1408"; ctx.font = "800 20px ui-sans-serif, system-ui, sans-serif";
-    ctx.fillText("Vote in comments: White · Black · Tie", W / 2, voteY + 36);
-    ctx.fillStyle = "#a89f8e"; ctx.font = "14px ui-sans-serif, system-ui, sans-serif";
-    ctx.fillText("Who won the banter?", W / 2, voteY + 92);
+  }
+  for (let i = 0; i < 5; i++) if (hype > .2 && noise(Math.floor(t * 14) * 7 + i) > .72) { // camera flashes in the stands
+    const x = noise(i + Math.floor(t * 14)) * 540, y = 820 + noise(i * 3 + Math.floor(t * 14)) * 110;
+    ctx.fillStyle = "rgba(255,255,255,.75)"; ctx.beginPath(); ctx.arc(x, y, 5, 0, 7); ctx.fill();
   }
 }
+function drawRopes(ctx) {
+  const { x, y, size } = RING;
+  [[22, "#6d1711"], [15, F.red], [8, F.White]].forEach(([o, c]) => { ctx.strokeStyle = c; ctx.lineWidth = 4; ctx.strokeRect(x - o, y - o, size + o * 2, size + o * 2); });
+  for (const [px, py, c] of [[x, y, F.Black], [x + size, y, F.Black], [x, y + size, F.White], [x + size, y + size, F.White]]) {
+    const cx = px + (px === x ? -15 : 15), cy = py + (py === y ? -15 : 15);
+    ctx.fillStyle = F.ink; ctx.fillRect(cx - 14, cy - 14, 28, 28); ctx.fillStyle = c; ctx.fillRect(cx - 10, cy - 10, 20, 20);
+  }
+}
+function drawBars(ctx, src, scene, lt) {
+  const done = scene.quick ? 1 : clamp01((lt - WINDUP) / .15), slow = scene.quick ? 1 : clamp01((lt - WINDUP - .35) / .6), w = 206;
+  for (const side of ["White", "Black"]) {
+    const left = side === "White", a = scene.hpFrom[side], b = scene.hpTo[side], x = left ? 22 : 540 - 22 - w;
+    const bar = (v, c) => { ctx.fillStyle = c; ctx.fillRect(left ? x : x + w * (1 - v), 66, w * v, 22); };
+    type(ctx, src[left ? "whiteName" : "blackName"].toUpperCase(), left ? x : x + w, 48, 25, F[side], { align: left ? "left" : "right", maxW: w });
+    ctx.fillStyle = "#000"; ctx.fillRect(x - 4, 62, w + 8, 30); ctx.fillStyle = "#3b1512"; ctx.fillRect(x, 66, w, 22);
+    bar(a + (b - a) * slow, F.red); bar(a + (b - a) * done, b < .35 ? "#ff7a2f" : F.gold);
+    const lies = src.lines.slice(0, scene.i + 1).filter((l, i) => l.entry.color === side && l.entry.stamp === "CAUGHT" && (i < scene.i || scene.quick || lt >= scene.lieAt)).length;
+    if (lies) type(ctx, `LIES CAUGHT: ${lies}`, left ? x : x + w, 105, 17, "#ff8b7b", { align: left ? "left" : "right" });
+  }
+  ctx.fillStyle = F.red; ctx.beginPath(); ctx.arc(270, 74, 31, 0, 7); ctx.fill(); ctx.strokeStyle = F.White; ctx.lineWidth = 3; ctx.stroke();
+  type(ctx, "ROUND", 270, 60, 13, "#fff"); type(ctx, String(Math.floor(scene.i / 2) + 1), 270, 82, 29, "#fff");
+}
+function drawStrike(ctx, scene, lt) { // the move itself: windup, contact, debris
+  const e = scene.line.entry, [from, to] = e.last_move, before = boardMap(scene.prev), after = boardMap(e.fen);
+  const hit = scene.quick ? scene.dur * .8 : WINDUP, since = lt - hit, p = scene.quick ? 0 : power(e), k = clamp01(lt / hit);
+  const [x0, y0] = squareAt(from), [x1, y1] = squareAt(to), swing = Math.pow(k, 2 + p * 2);
+  const zoom = 1 + p * .38 * (since < 0 ? Math.pow(k, 2) : Math.exp(-since * 2.6)), shake = since > 0 ? p * 17 * Math.exp(-since * 6) : 0;
+  ctx.save();
+  ctx.translate(Math.sin(lt * 91) * shake, Math.cos(lt * 77) * shake);
+  ctx.save();
+  ctx.beginPath(); ctx.rect(RING.x, RING.y, RING.size, RING.size); ctx.clip();
+  ctx.translate(x1, y1); ctx.scale(zoom, zoom); ctx.translate(-x1, -y1);
+  if (since < 0) {
+    const mover = before[from]; delete before[from];
+    drawBoardCanvas(ctx, before, [from]);
+    if (mover) drawPiece(ctx, mover, x0 + (x1 - x0) * swing, y0 + (y1 - y0) * swing, SQ * .86 * (1 + (.2 + p * .55) * Math.sin(Math.PI * Math.min(1, swing * .9))));
+  } else {
+    const lander = after[to]; delete after[to];
+    drawBoardCanvas(ctx, after, e.last_move);
+    if (e.check && !scene.quick) for (const s in after) if (after[s] === (e.color === "White" ? "k" : "K")) {
+      const [kx, ky] = squareAt(s); ctx.strokeStyle = F.red; ctx.lineWidth = 5; ctx.beginPath(); ctx.arc(kx, ky, SQ * (.5 + .1 * Math.sin(lt * 9)), 0, 7); ctx.stroke();
+      if (e.mate) { ctx.fillStyle = "rgba(197,40,28,.5)"; ctx.fillRect(kx - SQ / 2, ky - SQ / 2, SQ, SQ); }
+    }
+    if (lander) drawPiece(ctx, lander, x1, y1, SQ * .86 * (1 + .45 * p * Math.exp(-since * 9)));
+  }
+  ctx.restore();
+  drawRopes(ctx);
+  const victim = boardMap(scene.prev)[to];
+  if (since > 0 && since < 1.1 && !scene.quick && (victim || p)) {
+    const dir = Math.atan2(y1 - y0, x1 - x0);
+    for (let i = 0; i < 12 + p * 34; i++) {
+      const a = dir + (noise(i + scene.i * 50) - .5) * 3.4, v = (120 + noise(i + 9) * 460) * (.5 + p), d = v * since * Math.exp(-since * 1.2), s = (3 + noise(i + 4) * 9) * (1 - since / 1.1);
+      ctx.save(); ctx.translate(x1 + Math.cos(a) * d, y1 + Math.sin(a) * d + 260 * since * since); ctx.rotate(since * 12 * (noise(i) - .5));
+      ctx.fillStyle = [F.gold, F.White, F.red][i % 3]; ctx.fillRect(-s / 2, -s / 2, s, s * .7); ctx.restore();
+    }
+    if (victim) {
+      ctx.save(); ctx.globalAlpha = clamp01(1.5 - since * 1.5);
+      ctx.translate(x1 + Math.cos(dir) * 330 * since, y1 + Math.sin(dir) * 230 * since - 330 * since + 620 * since * since); ctx.rotate(since * 9);
+      drawPiece(ctx, victim, 0, 0, SQ * (1 + since * 1.4)); ctx.restore();
+    }
+  }
+  const word = BLOW(e);
+  if (word && since > 0 && since < .95 && !scene.quick) type(ctx, word, 270, y1 > RING.y + RING.size / 2 ? 235 : 480, 66 + p * 40, F.gold,
+    { edge: F.ink, lw: 16, tilt: -.09, scale: pop(since / .16, 2.4), maxW: 470, alpha: clamp01((.95 - since) / .15) });
+  ctx.restore();
+  if (since > 0 && p > .35) { ctx.fillStyle = `rgba(255,255,255,${.6 * Math.exp(-since * 11)})`; ctx.fillRect(0, 0, 540, 960); }
+}
+function drawTalk(ctx, src, scene, lt) {
+  const e = scene.line.entry, talk = lt - scene.talkAt;
+  if (talk < 0) return;
+  const who = e.color === "White" ? src.whiteName : src.blackName;
+  if (scene.lieAt != null && lt >= scene.lieAt) { // low blow: the engine catches a false claim
+    const s = lt - scene.lieAt;
+    ctx.fillStyle = `rgba(150,16,8,${.3 + .3 * Math.exp(-s * 5)})`; ctx.fillRect(0, 0, 540, 960);
+    type(ctx, "LOW BLOW!", 270, 290, 116, "#fff", { edge: F.red, lw: 22, tilt: -.07, scale: pop(s / .18, 2.6), maxW: 480 });
+    ctx.fillStyle = F.paper; ctx.fillRect(0, 590, 540, 172); ctx.fillStyle = F.ink; ctx.fillRect(0, 590, 540, 5); ctx.fillRect(0, 757, 540, 5);
+    type(ctx, "CAUGHT LYING", 270, 628, 50, F.red);
+    block(ctx, (e.reason || "").toUpperCase(), 270, 664, 490, 88, 46, F.ink, POSTER);
+    return;
+  }
+  type(ctx, who.toUpperCase(), 270, 611, 21, F.ink, { edge: F[e.color], lw: 13, maxW: 420 });
+  const cap = captionAt(e.text, talk / scene.talk);
+  let px = 60;
+  const widths = () => { ctx.font = POSTER(px); return cap.words.map(w => ctx.measureText(w.toUpperCase()).width); };
+  const rowsFor = ws => { const rows = [[]]; let x = 0; ws.forEach((w, i) => { if (x && x + w > 470) { rows.push([]); x = 0; } rows[rows.length - 1].push(i); x += w + px * .36; }); return rows; };
+  let ws = widths(), rows = rowsFor(ws);
+  while (px > 14 && (rows.length > 2 || Math.max(...ws) > 470)) { px -= 2; ws = widths(); rows = rowsFor(ws); }
+  rows.forEach((row, r) => {
+    let x = 270 - (row.reduce((n, i) => n + ws[i], 0) + (row.length - 1) * px * .36) / 2;
+    const y = 703 + (r - (rows.length - 1) / 2) * px * 1.16;
+    for (const i of row) {
+      const on = i === cap.active;
+      type(ctx, cap.words[i].toUpperCase(), x + ws[i] / 2, y, px, on ? F.gold : "#fff", { edge: "#000", lw: 12, scale: on ? 1.08 : 1, maxW: 480 });
+      x += ws[i] + px * .36;
+    }
+  });
+}
+function drawCard(ctx, src, lt) { // the fight poster
+  drawPaper(ctx);
+  type(ctx, src.isSample ? "SCRIPTED DEMO  ·  NOT A LIVE MATCH" : "AI  VS  AI  ·  ONE CHESSBOARD", 270, 62, 22, F.ink, { maxW: 440 });
+  type(ctx, "FIGHT", 270, 148, 170, F.red, { maxW: 450, scale: pop(lt / .16, 1.7) });
+  if (lt > .18) type(ctx, "NIGHT", 270, 292, 170, F.ink, { maxW: 450, scale: pop((lt - .18) / .16, 1.7) });
+  const inL = 1 - Math.pow(1 - clamp01((lt - .5) / .3), 3), inR = 1 - Math.pow(1 - clamp01((lt - .75) / .3), 3), bob = Math.sin(lt * 7) * 5;
+  ctx.save(); ctx.translate(-160 + 300 * inL, 492 + bob); ctx.scale(-1, 1); drawPiece(ctx, "N", 0, 0, 250); ctx.restore();
+  ctx.save(); ctx.translate(700 - 300 * inR, 492 - bob); drawPiece(ctx, "n", 0, 0, 250); ctx.restore();
+  if (lt > 1.05) {
+    const s = pop((lt - 1.05) / .18, 2.6);
+    ctx.save(); ctx.translate(270, 492); ctx.scale(s, s); ctx.fillStyle = F.red; ctx.beginPath();
+    for (let i = 0; i < 28; i++) { const a = i * Math.PI / 14, r = i % 2 ? 44 : 60; ctx.lineTo(Math.cos(a) * r, Math.sin(a) * r); }
+    ctx.fill(); ctx.restore(); type(ctx, "VS", 270, 494, 56, "#fff", { scale: s });
+  }
+  const style = c => { const l = src.lines.find(x => x.entry.color === c); return (l && TONE_LABELS[l.entry.tone] || "").replace(/ \(.*/, ""); };
+  [["White", src.whiteName, 22, inL], ["Black", src.blackName, 278, inR]].forEach(([c, name, x, a]) => {
+    ctx.save(); ctx.globalAlpha = a; ctx.fillStyle = c === "White" ? "#fbf5e6" : F.ink; ctx.fillRect(x + 6, 640, 228, 116);
+    ctx.strokeStyle = F.ink; ctx.lineWidth = 3; ctx.strokeRect(x + 6, 640, 228, 116);
+    const ink = c === "White" ? F.ink : F.paper;
+    type(ctx, `${c.toUpperCase()} CORNER`, x + 120, 661, 16, ink); block(ctx, name.toUpperCase(), x + 120, 678, 210, 46, 34, ink, POSTER);
+    if (style(c)) type(ctx, style(c), x + 120, 740, 14, ink, { font: SLAB, maxW: 210 });
+    ctx.restore();
+  });
+  type(ctx, "HEALTH = PIECES LEFT ON THE BOARD", 270, 790, 24, F.red, { maxW: 440 });
+  drawUndercard(ctx);
+}
+function drawEnd(ctx, src, lt) { // result, tale of the tape, and the only verdict nobody has: the comments
+  drawPaper(ctx);
+  const es = src.lines.map(l => l.entry), last = es[es.length - 1], pick = payoffOf(es);
+  type(ctx, last.mate ? "KNOCKOUT!" : "NO KNOCKOUT", 270, 78, 104, F.red, { maxW: 460, scale: pop(lt / .18, 2) });
+  type(ctx, src.resultText || "Match over", 270, 138, 20, F.ink, { font: SLAB, maxW: 460 });
+  ctx.save(); ctx.translate(270, 318); ctx.scale(.68, .68); ctx.translate(-RING.x - RING.size / 2, -RING.y - RING.size / 2);
+  drawRopes(ctx); drawBoardCanvas(ctx, boardMap(src.finalFen), src.finalLast); ctx.restore();
+  const of = (c, f) => es.filter(e => e.color === c).reduce((n, e) => n + f(e), 0);
+  [["White", src.whiteName, 142], ["Black", src.blackName, 398]].forEach(([c, name, x]) => {
+    type(ctx, name.toUpperCase(), x, 506, 27, F.ink, { maxW: 230 });
+    type(ctx, `DAMAGE ${of(c, e => e.points || 0)}   LIES ${of(c, e => e.stamp === "CAUGHT" ? 1 : 0)}`, x, 534, 22, F.red, { maxW: 230 });
+  });
+  ctx.fillStyle = F.ink; ctx.fillRect(268, 491, 4, 56);
+  if (pick) {
+    const y = block(ctx, `“${pick.text}”`, 270, 562, 450, 80, 22, F.ink, SLAB);
+    type(ctx, `${pick.color} ${pick.san}${pick.stamp === "CAUGHT" ? " · CAUGHT LYING" : ""}`, 270, y + 9, 15, F.red);
+  }
+  drawUndercard(ctx);
+  const s = pop((lt - .9) / .2, 1.5);
+  if (lt > .9) {
+    ctx.save(); ctx.translate(270, 748); ctx.scale(s, s); ctx.fillStyle = F.red; ctx.fillRect(-238, -62, 476, 124); ctx.restore();
+    type(ctx, "YOU'RE THE JUDGE", 270, 728, 60, "#fff", { maxW: 440, scale: s });
+    type(ctx, "WHO TALKED BETTER? COMMENT WHITE OR BLACK", 270, 780, 25, F.paper, { maxW: 440, scale: s });
+  }
+}
+function drawFight(ctx, src, plan, t) { // the whole show is a pure function of time
+  const scene = plan.scenes.findLast(s => t >= s.t) || plan.scenes[0], lt = t - scene.t;
+  if (scene.kind === "card") return drawCard(ctx, src, lt);
+  if (scene.kind === "end") return drawEnd(ctx, src, lt);
+  const e = scene.line.entry, since = lt - WINDUP, lie = scene.lieAt != null && lt > scene.lieAt ? Math.exp(-(lt - scene.lieAt) * 2) : 0;
+  drawArena(ctx, t, scene.quick ? 0 : Math.max(lie, since > 0 ? power(e) * Math.exp(-since * 1.1) : 0));
+  drawStrike(ctx, scene, lt);
+  if (scene.kind === "cold") {
+    if (since > .35 && lt < COLD - .4) { ctx.fillStyle = "rgba(0,0,0,.62)"; ctx.fillRect(0, 588, 540, 170); block(ctx, `“${e.text}”`, 270, 604, 480, 140, 42, "#fff", POSTER); }
+    if (lt > COLD - .4) { // tape rewinds to the opening bell
+      for (let i = 0; i < 26; i++) { ctx.fillStyle = `rgba(255,255,255,${.05 + noise(i + Math.floor(t * 30)) * .22})`; ctx.fillRect(0, noise(i * 3 + Math.floor(t * 30)) * 960, 540, 2 + noise(i) * 16); }
+      type(ctx, "◀◀ REWIND", 270, 360, 84, "#fff", { edge: "#000", lw: 14 });
+    }
+    return;
+  }
+  drawBars(ctx, src, scene, lt);
+  if (!scene.quick) drawTalk(ctx, src, scene, lt);
+  if (src.isSample) type(ctx, "SCRIPTED DEMO", 270, 16, 14, "#a89f8e");
+}
+// ---- Fight Night: sound (all synthesized here, so nothing needs a license) ----
+function fightSound(actx, out) {
+  const buf = actx.createBuffer(1, actx.sampleRate * 2, actx.sampleRate), d = buf.getChannelData(0);
+  for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+  const env = (t, peak, dur) => { const g = actx.createGain(); g.gain.setValueAtTime(.0001, t); g.gain.linearRampToValueAtTime(peak, t + .006); g.gain.exponentialRampToValueAtTime(.0001, t + dur); g.connect(out); return g; };
+  const tone = (t, wave, f0, f1, peak, dur) => { const o = actx.createOscillator(); o.type = wave; o.frequency.setValueAtTime(f0, t); o.frequency.exponentialRampToValueAtTime(f1, t + dur); o.connect(env(t, peak, dur)); o.start(t); o.stop(t + dur); };
+  const hiss = (t, kind, f0, f1, peak, dur) => {
+    const n = actx.createBufferSource(), f = actx.createBiquadFilter(); n.buffer = buf; n.loop = true;
+    f.type = kind; f.frequency.setValueAtTime(f0, t); f.frequency.exponentialRampToValueAtTime(f1, t + dur); n.connect(f); f.connect(env(t, peak, dur)); n.start(t, Math.random()); n.stop(t + dur);
+  };
+  return {
+    bell: t => [523, 1043, 1571, 2310].forEach((f, i) => tone(t, "sine", f, f * .998, .3 / (i + 1), 1.6)),
+    punch: (t, p) => { tone(t, "sine", 170, 38, .5 + p * .5, .22 + p * .3); hiss(t, "lowpass", 3200, 180, .3 + p * .6, .1 + p * .14); },
+    swing: t => hiss(t, "bandpass", 300, 2400, .22, .3),
+    tick: t => tone(t, "square", 900, 500, .05, .04),
+    rewind: t => { hiss(t, "bandpass", 700, 5200, .4, .4); tone(t, "sawtooth", 240, 1900, .07, .4); },
+    buzzer: t => { tone(t, "sawtooth", 118, 110, .34, .7); tone(t, "square", 175, 164, .16, .7); },
+    drum: (t, hard) => { tone(t, "sine", hard ? 105 : 82, 42, hard ? .26 : .17, .26); if (hard) hiss(t, "lowpass", 1500, 300, .06, .09); },
+    crowd: (t0, total, hits) => {
+      const n = actx.createBufferSource(), f = actx.createBiquadFilter(), g = actx.createGain(); n.buffer = buf; n.loop = true;
+      f.type = "bandpass"; f.frequency.value = 620; f.Q.value = .5; g.gain.setValueAtTime(.035, t0);
+      for (const [t, p] of hits) { g.gain.setTargetAtTime(.05 + p * .24, t0 + t, .06); g.gain.setTargetAtTime(.035, t0 + t + .5, .5); }
+      n.connect(f); f.connect(g); g.connect(out); n.start(t0); n.stop(t0 + total);
+    },
+  };
+}
+function scoreFight(actx, out, plan, voices, t0) {
+  const fx = fightSound(actx, out), hits = [];
+  for (const s of plan.scenes) {
+    const t = t0 + s.t;
+    if (s.kind === "card") { fx.punch(t, .7); fx.punch(t + .18, .7); fx.swing(t + .5); fx.swing(t + .75); fx.punch(t + 1.05, 1); fx.bell(t + 2.3); fx.bell(t + 2.6); hits.push([s.t + 1.05, .8]); continue; }
+    if (s.kind === "end") { [0, .22, .44].forEach(x => fx.bell(t + x)); fx.punch(t + .9, 1); hits.push([s.t + .1, 1], [s.t + 1.6, .7]); continue; }
+    if (s.quick) { fx.tick(t); continue; }
+    const p = power(s.line.entry);
+    if (p) { fx.swing(t + WINDUP - .3); hits.push([s.t + WINDUP, p]); }
+    fx.punch(t + WINDUP, p * .95 + .05);
+    if (s.kind === "cold") { fx.rewind(t + COLD - .4); continue; }
+    if (s.lieAt != null) { fx.buzzer(t + s.lieAt); fx.punch(t + s.lieAt, .8); hits.push([s.t + s.lieAt, .9]); }
+    const v = voices.get(s.line);
+    if (v) { const n = actx.createBufferSource(), g = actx.createGain(); n.buffer = v.clip; g.gain.value = 1.25; n.connect(g); g.connect(out); n.start(t + s.talkAt, v.from, v.secs); }
+  }
+  const beat = 60 / 104; // war drums from the fight card to the final bell
+  for (let i = 0, t = COLD; t < plan.total - END; i++, t += beat / 2) if ([1, 0, 0, 1, 1, 0, 1, 0][i % 8]) fx.drum(t0 + t, i % 8 === 4);
+  fx.crowd(t0, plan.total, hits.sort((a, b) => a[0] - b[0]));
+}
+// ---- Fight Night: the show, recorded while it plays ----
 function downloadBlob(blob, filename) {
   const url = URL.createObjectURL(blob), a = el("a");
   a.href = url; a.download = filename; document.body.append(a); a.click(); a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 4000);
 }
-function playExportAudio(url, actx, dest) {
-  return new Promise(done => {
-    const a = new Audio(url);
-    let srcEl = null, finished = false;
-    const end = () => {
-      if (finished) return; finished = true;
-      try { srcEl && srcEl.disconnect(); } catch (e) { /* already gone */ }
-      try { a.pause(); } catch (e) { /* already stopped */ }
-      URL.revokeObjectURL(url); done();
-    };
-    if (actx && dest) { try { srcEl = actx.createMediaElementSource(a); srcEl.connect(actx.destination); srcEl.connect(dest); } catch (e) { srcEl = null; } }
-    a.onended = end; a.onerror = end;
-    a.onloadedmetadata = () => { if (isFinite(a.duration)) setTimeout(end, (a.duration + 1.2) * 1000); };
-    setTimeout(end, 15000);
-    a.play().catch(end);
-  });
-}
-const holdMs = text => Math.min(2400, Math.max(1400, 900 + String(text || "").length * 28));
-async function exportClip() {
-  const note = $("export-note"), src = exportSource();
-  if (!src.lines.length) { note.textContent = "Finish or stop a match first, then export the clip."; return; }
-  const probe = document.createElement("canvas");
-  if (!window.MediaRecorder || !probe.captureStream) { note.textContent = "This browser cannot record a clip. Use Export share card instead."; return; }
+const fightFile = src => `fight-night-${slug(src.whiteName)}-vs-${slug(src.blackName)}`;
+let fight = null; // the show on screen: {stop()}; a new one or Close ends it
+async function playFight() {
+  const src = exportSource(), note = $("fight-note"), matchId = !src.isSample && game ? game.id : null;
+  if (!src.lines.length) { $("export-note").textContent = "No moves to show yet. Play at least one move first."; return; }
   stopSpeech();
-  const cv = document.createElement("canvas"); cv.width = 540; cv.height = 960;
-  const ctx = cv.getContext("2d");
-  let actx = null, dest = null;
-  if (!src.isSample) {
-    try { actx = new (window.AudioContext || window.webkitAudioContext)(); dest = actx.createMediaStreamDestination(); await actx.resume(); } catch (e) { actx = dest = null; }
-  }
-  const mimes = ["video/webm;codecs=vp9,opus", "video/webm;codecs=vp8,opus", "video/webm", "video/mp4"]
-    .filter(t => MediaRecorder.isTypeSupported(t));
-  if (!mimes.length) { note.textContent = "This browser cannot record a clip. Use Export share card instead."; return; }
-  const combined = new MediaStream([...cv.captureStream(30).getVideoTracks(), ...(dest ? dest.stream.getAudioTracks() : [])]);
-  const rec = new MediaRecorder(combined, { mimeType: mimes[0], videoBitsPerSecond: 4000000 });
-  const chunks = [];
-  rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
-  const stopped = new Promise(r => { rec.onstop = r; });
-  let draw = () => drawFrame(ctx, src, { mode: "hook" });
-  draw();
-  rec.start(200);
-  const ticker = setInterval(() => draw(), 120); // keep frames flowing while a voice line plays
-  note.textContent = src.isSample ? "Rendering the sample as a silent captioned clip…" : "Rendering the captioned clip with voices… keep this tab open.";
+  if (fight) fight.stop();
+  if (!$("fight").open) $("fight").showModal();
+  $("fight-save").disabled = $("fight-again").disabled = true;
+  const actx = new AudioContext(), ctx = $("fight-cv").getContext("2d");
+  let live = true, rec = null, clock = 0;
+  const me = fight = { stop() { if (!live) return; live = false; clearInterval(clock); if (rec && rec.state !== "inactive") rec.stop(); actx.close(); } };
   try {
-    await sleep(1300);
-    for (const item of src.lines) {
-      draw = () => drawFrame(ctx, src, { mode: "move", item });
-      draw();
-      let played = false;
-      if (!src.isSample && game) {
-        try {
-          const res = await fetch(`/api/match/${game.id}/speak/${item.index}`, { method: "POST", headers: { "X-Token": CFG.token } });
-          if (!res.ok) throw new Error("voice unavailable");
-          const url = URL.createObjectURL(await res.blob());
-          await playExportAudio(url, actx, dest); played = true;
-        } catch (e) { played = false; } // fall through to the timed hold
-      }
-      if (!played) await sleep(holdMs(item.entry.text));
+    ctx.setTransform(2, 0, 0, 2, 0, 0); drawCard(ctx, src, 9);
+    await actx.resume();
+    // Plan on reading time first so only the lines that make the cut are voiced (each at most once per match, cached server-side).
+    const secs = l => readSecs(l.entry.text), voices = new Map();
+    let plan = fightScript(src, secs);
+    const cut = matchId ? plan.scenes.filter(s => s.kind === "move" && !s.quick) : [];
+    let missing = 0;
+    for (const [n, s] of cut.entries()) {
+      note.textContent = `Fighters warming up: voice ${n + 1} of ${cut.length}…`;
+      try {
+        const res = await fetch(`/api/match/${matchId}/speak/${s.line.index}`, { method: "POST", headers: { "X-Token": CFG.token } });
+        if (!res.ok) throw new Error("voice unavailable");
+        const clip = await actx.decodeAudioData(await res.arrayBuffer());
+        voices.set(s.line, { clip, ...spoken(clip.getChannelData(0), clip.sampleRate) });
+      } catch (e) { missing++; }
+      if (!live) return;
     }
-    draw = () => drawFrame(ctx, src, { mode: "final" });
-    draw();
-    await sleep(2200);
+    // Real voice lengths can push a line out of the cut, never a new unvoiced one in.
+    if (voices.size) plan = fightScript(src, l => voices.has(l) ? voices.get(l).secs : cut.some(s => s.line === l) ? secs(l) : 99);
+    const bus = actx.createGain(), squash = actx.createDynamicsCompressor(), level = actx.createGain(), tape = actx.createMediaStreamDestination();
+    squash.threshold.value = -26; squash.ratio.value = 9; squash.attack.value = .002; squash.release.value = .18; level.gain.value = .85;
+    bus.connect(squash); squash.connect(level); level.connect(actx.destination); level.connect(tape);
+    const mime = ["video/mp4;codecs=avc1.640028,mp4a.40.2", "video/mp4;codecs=avc1.640028,opus", "video/webm;codecs=vp9,opus", "video/webm"].find(t => window.MediaRecorder && MediaRecorder.isTypeSupported(t));
+    const chunks = [];
+    if (mime) {
+      rec = new MediaRecorder(new MediaStream([...$("fight-cv").captureStream(30).getVideoTracks(), ...tape.stream.getAudioTracks()]), { mimeType: mime, videoBitsPerSecond: 12e6, audioBitsPerSecond: 192e3 });
+      rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+      rec.start(500);
+    }
+    const t0 = actx.currentTime + .12;
+    let gap = 0, seen = t0, drawn = 0;
+    scoreFight(actx, bus, plan, voices, t0);
+    note.textContent = `Playing${mime ? " and recording" : ""}: ${Math.round(plan.total)} seconds. Keep this tab in front.`;
+    await new Promise(done => {
+      // A timer, not requestAnimationFrame: browsers slow that to 15 fps or less when the window is idle or behind another.
+      // ponytail: real-time recording, so a busy machine can drop frames; WebCodecs plus a muxer if that ever bites.
+      clock = setInterval(() => {
+        const now = actx.currentTime;
+        gap = Math.max(gap, now - seen); seen = Math.max(now, t0);
+        drawFight(ctx, src, plan, Math.max(0, Math.min(plan.total, now - t0)));
+        drawn++;
+        if (now - t0 >= plan.total) { clearInterval(clock); done(); }
+      }, 1000 / 60);
+      $("fight").addEventListener("close", done, { once: true });
+    });
+    if (!live) return;
+    if (rec) { const stopped = new Promise(r => { rec.onstop = r; }); rec.stop(); await stopped; }
+    me.stop();
+    $("fight-again").disabled = false;
+    if (!chunks.length) { note.textContent = "This browser can play the show but not record it. Chrome can."; return; }
+    const blob = new Blob(chunks, { type: mime });
+    $("fight-save").disabled = false;
+    $("fight-save").onclick = () => { downloadBlob(blob, `${fightFile(src)}.${mime.includes("mp4") ? "mp4" : "webm"}`); note.textContent = "Video saved to your downloads."; };
+    const choppy = gap > .25 || drawn < plan.total * 28;
+    note.textContent = (choppy ? "This take is choppy because the computer or tab was busy. Watch again for a clean one." : "Ready to save.")
+      + (missing ? ` ${missing} voice${missing > 1 ? "s" : ""} unavailable; those lines play as captions.` : "");
+    $(choppy ? "fight-again" : "fight-save").focus();
   } catch (e) {
-    note.textContent = "Clip rendering hit a problem: " + e.message;
-  } finally {
-    clearInterval(ticker);
-    if (rec.state !== "inactive") rec.stop();
+    if (!live) return;
+    me.stop(); $("fight-again").disabled = false; note.textContent = "The show stopped: " + e.message;
   }
-  await stopped;
-  if (actx) { try { await actx.close(); } catch (e) { /* already closed */ } }
-  if (!chunks.length) { note.textContent = "Clip rendering produced no video. Use Export share card instead."; return; }
-  const ext = mimes[0].includes("mp4") ? "mp4" : "webm";
-  downloadBlob(new Blob(chunks, { type: mimes[0] }), `ai-chess-clean-${slug(src.whiteName)}-vs-${slug(src.blackName)}.${ext}`);
-  note.textContent = "Clip downloaded. Post it and ask viewers to vote White, Black, or Tie for banter.";
 }
 function exportCard() {
   const note = $("export-note"), src = exportSource();
-  if (!src.lines.length) { note.textContent = "Finish or stop a match first, then export the card."; return; }
+  if (!src.lines.length) { note.textContent = "No moves to show yet. Play at least one move first."; return; }
   const cv = document.createElement("canvas"); cv.width = 1080; cv.height = 1920;
   const ctx = cv.getContext("2d"); ctx.scale(2, 2);
-  drawFrame(ctx, src, { mode: "final" });
+  drawEnd(ctx, src, 9);
   cv.toBlob(blob => {
-    if (!blob) { note.textContent = "Card export failed in this browser."; return; }
-    downloadBlob(blob, `ai-chess-clean-${slug(src.whiteName)}-vs-${slug(src.blackName)}-card.png`);
-    note.textContent = "Share card downloaded. Post it and ask viewers to vote White, Black, or Tie for banter.";
+    if (!blob) { note.textContent = "Poster export failed in this browser."; return; }
+    downloadBlob(blob, `${fightFile(src)}-poster.png`);
+    note.textContent = "Fight poster saved to your downloads.";
   }, "image/png");
 }
 function showVoicesPf() {
@@ -1159,7 +1406,14 @@ $("copy").onclick = async () => {
   try { await navigator.clipboard.writeText(text); $("copy-note").textContent = "Copied."; }
   catch { $("copy-note").textContent = "Copy failed; select the transcript text instead."; }
 };
-$("clip").onclick = () => { exportClip(); };
+$("clip").onclick = $("fight-again").onclick = playFight;
+$("fight-close").onclick = () => $("fight").close();
+$("fight").onclose = () => { if (fight) fight.stop(); };
+$("fight-title").onclick = async () => {
+  const title = fightTitle(exportSource());
+  try { await navigator.clipboard.writeText(title); $("fight-note").textContent = `Copied: ${title}`; }
+  catch { $("fight-note").textContent = title; }
+};
 $("card").onclick = () => { exportCard(); };
 
 for (const id of ["white", "black", "commentator"]) attachCombo($(id));
